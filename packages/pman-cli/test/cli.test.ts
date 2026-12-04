@@ -848,3 +848,85 @@ describe("pman skill install", () => {
     expect(unknown.stderr).toContain("Unknown skill target: stuff");
   });
 });
+
+describe("pman ui", () => {
+  async function startServer(dir: string): Promise<{ child: ReturnType<typeof execa>; url: string }> {
+    const child = execa("node", [cliPath, "ui", "--port", "0", "--no-open"], {
+      cwd: dir,
+      reject: false,
+      env: { ...process.env, PMAN_HOME: home },
+    });
+    let out = "";
+    child.stdout?.on("data", (chunk: Buffer) => {
+      out += chunk.toString();
+    });
+    const deadline = Date.now() + 15000;
+    for (;;) {
+      const match = out.match(/serving (http:\/\/127\.0\.0\.1:\d+)/);
+      if (match) return { child, url: match[1]! };
+      if (Date.now() > deadline) throw new Error(`ui server did not start: ${out} ${child.stderr}`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+
+  test("serves dashboard html and read-only JSON APIs", async () => {
+    const dir = await makeRepo("uirepo");
+    await mkdir(join(dir, "docs", "specs"), { recursive: true });
+    await writeFile(join(dir, "docs", "specs", "main.md"), "# UI Spec\n\nContent.\n", "utf8");
+    await pman(["init", "--yes"], dir);
+    await pman(["spec", "add", "docs/specs/main.md"], dir);
+    await pman(["note", "add", "Dashboard is read-only", "--kind", "decision", "--source", "human"], dir);
+
+    const { child, url } = await startServer(dir);
+    try {
+      const page = await fetch(`${url}/`);
+      expect(page.status).toBe(200);
+      expect(await page.text()).toContain("pman - project dashboard");
+
+      const projects = (await (await fetch(`${url}/api/projects`)).json()) as {
+        schemaVersion: number;
+        projects: { name: string }[];
+      };
+      expect(projects.schemaVersion).toBe(1);
+      expect(projects.projects.map((p) => p.name)).toContain("uirepo");
+
+      const brief = (await (await fetch(`${url}/api/brief?project=uirepo`)).json()) as {
+        schemaVersion: number;
+        specs: { total: number };
+        notes: { kind: string }[];
+      };
+      expect(brief.schemaVersion).toBe(1);
+      expect(brief.specs.total).toBe(1);
+      expect(brief.notes[0]!.kind).toBe("decision");
+
+      const notes = (await (await fetch(`${url}/api/notes?project=uirepo&kind=decision`)).json()) as {
+        schemaVersion: number;
+        notes: { kind: string; text: string }[];
+      };
+      expect(notes.notes).toHaveLength(1);
+      expect(notes.notes[0]!.text).toContain("read-only");
+
+      const filtered = (await (await fetch(`${url}/api/notes?project=uirepo&kind=fact`)).json()) as {
+        notes: unknown[];
+      };
+      expect(filtered.notes).toHaveLength(0);
+
+      expect((await fetch(`${url}/api/brief?project=ghost`)).status).toBe(404);
+      expect((await fetch(`${url}/api/nope`)).status).toBe(404);
+
+      // read-only: mutations are rejected
+      const post = await fetch(`${url}/api/projects`, { method: "POST" });
+      expect(post.status).toBe(405);
+      const body = (await post.json()) as { error: string };
+      expect(body.error).toContain("read-only");
+    } finally {
+      child.kill();
+    }
+  });
+
+  test("invalid port fails with exit 2", async () => {
+    const result = await pman(["ui", "--port", "99999"]);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("Invalid --port");
+  });
+});

@@ -26,6 +26,7 @@ import {
 import { runStack, StackError, formatStackText } from "./stack.js";
 import { runBrief, BriefError, formatBriefText } from "./brief.js";
 import { runSkillInstall, SkillError, SKILL_TARGETS, MARKED_TARGETS, type SkillTarget } from "./skill.js";
+import { startUi, UiError } from "./ui.js";
 import { runSbom, SbomError, formatSbomText } from "./sbom.js";
 import { ScopeError } from "./scope.js";
 import { NOTE_KINDS, NOTE_SOURCES, getSpecById, type NoteKind, type NoteSource } from "./db.js";
@@ -34,7 +35,7 @@ import { EXIT_CODES, type ExitCode } from "./exit-codes.js";
 
 class CliError extends Error {}
 
-const COMMANDS = ["init", "ls", "status", "show", "update", "rm", "note", "recall", "spec", "stack", "sbom", "brief", "skill"] as const;
+const COMMANDS = ["init", "ls", "status", "show", "update", "rm", "note", "recall", "spec", "stack", "sbom", "brief", "skill", "ui"] as const;
 type Command = (typeof COMMANDS)[number];
 
 interface Options {
@@ -55,6 +56,8 @@ interface Options {
   format?: string;
   target?: SkillTarget;
   print: boolean;
+  port?: number;
+  noOpen: boolean;
   all: boolean;
   positional: string[];
   yes: boolean;
@@ -137,6 +140,13 @@ Commands:
          (copilot), .pman/SKILL.md (generic). Shared files embed the doc
          between pman markers, idempotently. --print writes nothing.
 
+  ui [--port N] [--no-open]
+         Read-only web dashboard for all projects (localhost only): project
+         sidebar, repos, specs with drift badges, stack overview, notes
+         timeline with kind filters. JSON API endpoints mirror CLI reports
+         (schemaVersion 1). Default port 7800; --port 0 picks a free port;
+         Ctrl+C stops the server.
+
 Note kinds: decision | fact | event | say
 Note sources: human | agent | cli
 
@@ -163,6 +173,8 @@ Options:
   --format <format>       sbom: output format (default: cyclonedx)
   --target <target>       skill install: claude (default) | agents | generic
   --print                 skill install: print the doc to stdout, write nothing
+  --port <n>              ui: server port (default 7800; 0 = pick a free port)
+  --no-open               ui: do not open the browser automatically
   --ci                    spec check / sbom: deterministic output; spec check
                           exits 2 on drift
   --all                   recall: search every project, not just the context;
@@ -194,7 +206,7 @@ function getVersion(): string {
 }
 
 function parseArgs(argv: readonly string[]): Options {
-  const opts: Options = { all: false, positional: [], yes: false, json: false, ci: false, print: false, help: false, version: false };
+  const opts: Options = { all: false, positional: [], yes: false, json: false, ci: false, print: false, noOpen: false, help: false, version: false };
   let sawCommand = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
@@ -273,6 +285,17 @@ function parseArgs(argv: readonly string[]): Options {
       }
       case "--print":
         opts.print = true;
+        break;
+      case "--port": {
+        const parsed = Number.parseInt(valueOf("--port"), 10);
+        if (Number.isNaN(parsed) || parsed < 0 || parsed > 65535) {
+          throw new CliError("Invalid --port (expected 0-65535; 0 picks a free port)");
+        }
+        opts.port = parsed;
+        break;
+      }
+      case "--no-open":
+        opts.noOpen = true;
         break;
       case "--root":
         opts.root = valueOf("--root");
@@ -387,6 +410,9 @@ function validatePositionals(opts: Options): void {
       if (pos.length > 1) throw new CliError(`Unexpected argument: ${pos[1]}`);
       break;
     }
+    case "ui":
+      if (pos.length > 0) throw new CliError(`Unexpected argument: ${pos[0]}`);
+      break;
   }
 }
 
@@ -941,6 +967,20 @@ async function main(): Promise<ExitCode> {
     }
   }
 
+  if (opts.command === "ui") {
+    try {
+      const url = await startUi({ port: opts.port, open: !opts.noOpen, root: opts.root });
+      writeOut(`pman ui serving ${url} (Ctrl+C to stop)`);
+      return EXIT_CODES.ok;
+    } catch (error) {
+      if (error instanceof UiError || error instanceof CliError) {
+        writeErr(error.message);
+        return EXIT_CODES.error;
+      }
+      throw error;
+    }
+  }
+
   // command === "status"
   const ctx = resolveContext(db, opts.root);
   if (!ctx.repo) {
@@ -970,6 +1010,7 @@ main().then(
       error instanceof SbomError ||
       error instanceof BriefError ||
       error instanceof SkillError ||
+      error instanceof UiError ||
       error instanceof ScopeError
     ) {
       writeErr(`pman: ${error.message}`);
