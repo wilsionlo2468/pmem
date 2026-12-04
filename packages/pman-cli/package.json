@@ -1,0 +1,50 @@
+{
+  "name": "pman-cli",
+  "version": "0.0.1",
+  "description": "pman - project manager: a persistent registry of your projects and their repos (SQLite-backed, zero dependencies).",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "pman": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "keywords": [
+    "project",
+    "manager",
+    "registry",
+    "repos",
+    "sqlite",
+    "cli",
+    "ai-coding",
+    "persistent-memory"
+  ],
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "pretest": "tsup",
+    "test": "vitest run",
+    "lint:pkg": "tsup && publint && attw --pack . --profile esm-only"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.0",
+    "@types/node": "^22.10.0",
+    "execa": "^9.5.0",
+    "publint": "^0.3.0",
+    "tsup": "^8.3.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2"
+  }
+}
