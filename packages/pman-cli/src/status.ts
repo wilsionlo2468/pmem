@@ -1,5 +1,6 @@
 import type { Context } from "./context.js";
 import { OUTPUT_SCHEMA_VERSION } from "./ls.js";
+import { EMPTY_GIT_STATE, type GitState } from "./git.js";
 
 export interface StatusJsonReport {
   schemaVersion: typeof OUTPUT_SCHEMA_VERSION;
@@ -18,9 +19,10 @@ export interface StatusJsonReport {
     path: string;
     registeredAt: string;
   };
+  git?: GitState;
 }
 
-export function buildStatusReport(ctx: Context): StatusJsonReport {
+export function buildStatusReport(ctx: Context, state: GitState = EMPTY_GIT_STATE): StatusJsonReport {
   if (!ctx.repo) {
     return { schemaVersion: OUTPUT_SCHEMA_VERSION, command: "status", registered: false };
   }
@@ -41,17 +43,32 @@ export function buildStatusReport(ctx: Context): StatusJsonReport {
       path: ctx.repo.path,
       registeredAt: ctx.repo.registered_at,
     },
+    git: state,
   };
 }
 
-export function formatStatusText(ctx: Context): string {
+export function formatStatusText(ctx: Context, state: GitState = EMPTY_GIT_STATE): string {
   if (!ctx.repo) {
     return "Not registered.";
   }
   const lines = [
     `Project: ${ctx.repo.project_name}  [${ctx.repo.project_status}]  since ${ctx.repo.project_start_date}`,
-    `Repo: ${ctx.repo.name}  ${ctx.repo.url ?? "(no remote)"}${ctx.repo.branch ? `  [${ctx.repo.branch}]` : ""}`,
-    `Path: ${ctx.repo.path}`,
   ];
+  if (ctx.repo.project_description.length > 0) {
+    lines.push(`Description: ${ctx.repo.project_description}`);
+  }
+  const remote = ctx.repo.url ?? "(no remote)";
+  const branch = ctx.repo.branch ? `  [${ctx.repo.branch}]` : "";
+  lines.push(`Repo: ${ctx.repo.name}  ${remote}${branch}`);
+  lines.push(`Path: ${ctx.repo.path}`);
+  if (state.lastCommitDate !== null || state.lastCommitSubject !== null) {
+    lines.push(`Last commit: ${state.lastCommitDate ?? "?"}  ${state.lastCommitSubject ?? ""}`.trimEnd());
+  }
+  if (state.dirtyFiles !== null) {
+    lines.push(`Worktree: ${state.dirtyFiles} changed file(s)`);
+  }
+  if (state.ahead !== null || state.behind !== null) {
+    lines.push(`Upstream: ${state.ahead ?? "?"} ahead / ${state.behind ?? "?"} behind`);
+  }
   return lines.join("\n");
 }

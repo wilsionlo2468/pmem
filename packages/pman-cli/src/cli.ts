@@ -1,16 +1,21 @@
 #!/usr/bin/env node
 import { createRequire } from "node:module";
+import type { DatabaseSync } from "node:sqlite";
 import { openDb } from "./db.js";
 import { resolveContext, NOT_REGISTERED_HINT } from "./context.js";
 import { runInit, InitError, type InitOptions } from "./init.js";
 import { listAll, buildLsReport, formatLsText, writeUnregisteredHint } from "./ls.js";
 import { buildStatusReport, formatStatusText } from "./status.js";
+import { inspectGitState } from "./git.js";
+import { runRm, RmError, type RmOutcome } from "./rm.js";
+import { buildShowReport, formatShowText } from "./show.js";
+import { runUpdate, formatUpdateText, type UpdateResult } from "./update.js";
 import { canPrompt, confirm } from "./prompt.js";
 import { EXIT_CODES, type ExitCode } from "./exit-codes.js";
 
 class CliError extends Error {}
 
-const COMMANDS = ["init", "ls", "status"] as const;
+const COMMANDS = ["init", "ls", "status", "show", "update", "rm"] as const;
 type Command = (typeof COMMANDS)[number];
 
 interface Options {
@@ -20,6 +25,9 @@ interface Options {
   startDate?: string;
   description?: string;
   status?: string;
+  query?: string;
+  target?: string;
+  name?: string;
   yes: boolean;
   json: boolean;
   help: boolean;
@@ -38,19 +46,29 @@ sessions only).
 Commands:
   init   Register the current repo and attach it to a project (creates the
          project from the default template when it does not exist).
-  ls     List all projects with their repos. The current repo is marked;
-         an unregistered current directory gets a hint on stderr.
-  status Show the project/repo context of the current directory.
+  ls [query]
+         List projects with their repos; optional case-insensitive filter on
+         project/repo names. The current repo is marked.
+  status Show the project/repo context of the current directory, including
+         worktree state (changed files, ahead/behind, last commit).
+  show <name>
+         Full detail of one project: metadata and every registered repo.
+  update [options]
+         Re-inspect registered repos and refresh url/branch/name from git.
+  rm <repo> | rm --project <name>
+         Unregister a repo (by path or unique name) or delete a whole project
+         with its repos. Requires confirmation, or --yes non-interactively.
 
 Options:
   --root <dir>            Operate on <dir> instead of the current directory
   --project <name>        init: attach to project <name> (created from the
-                          template when missing)
+                          template when missing); update/rm: scope to <name>
   --start-date <date>     init: project start date, YYYY-MM-DD
                           (template default: first commit date)
   --description <text>    init: project description (template default: empty)
   --status <text>         init: project status (template default: active)
-  --yes, -y               Non-interactive: accept template defaults, never prompt
+  --yes, -y               Non-interactive: accept template defaults, never
+                          prompt; required for rm outside a terminal
   --json                  Machine-readable JSON on stdout (includes schemaVersion)
   -h, --help              Show this help
   -v, --version           Show version
@@ -100,13 +118,30 @@ function parseArgs(argv: readonly string[]): Options {
       continue;
     }
     if (!arg.startsWith("--")) {
-      if (sawCommand) throw new CliError(`Unexpected argument: ${arg}`);
-      if (!(COMMANDS as readonly string[]).includes(arg)) {
-        throw new CliError(`Unknown command: ${arg} (expected: ${COMMANDS.join(", ")})`);
+      if (!sawCommand) {
+        if (!(COMMANDS as readonly string[]).includes(arg)) {
+          throw new CliError(`Unknown command: ${arg} (expected: ${COMMANDS.join(", ")})`);
+        }
+        opts.command = arg as Command;
+        sawCommand = true;
+        continue;
       }
-      opts.command = arg as Command;
-      sawCommand = true;
-      continue;
+      if (opts.command === "ls") {
+        if (opts.query !== undefined) throw new CliError(`Unexpected argument: ${arg}`);
+        opts.query = arg;
+        continue;
+      }
+      if (opts.command === "rm") {
+        if (opts.target !== undefined) throw new CliError(`Unexpected argument: ${arg}`);
+        opts.target = arg;
+        continue;
+      }
+      if (opts.command === "show") {
+        if (opts.name !== undefined) throw new CliError(`Unexpected argument: ${arg}`);
+        opts.name = arg;
+        continue;
+      }
+      throw new CliError(`Unexpected argument: ${arg}`);
     }
     switch (arg) {
       case "--help":
@@ -155,10 +190,11 @@ async function defaultFlow(opts: Options): Promise<ExitCode> {
   const db = openDb();
   const ctx = resolveContext(db, opts.root);
   if (ctx.repo) {
+    const state = await inspectGitState(ctx.repo.path);
     if (opts.json) {
-      writeOut(JSON.stringify(buildStatusReport(ctx), null, 2));
+      writeOut(JSON.stringify(buildStatusReport(ctx, state), null, 2));
     } else {
-      writeOut(formatStatusText(ctx));
+      writeOut(formatStatusText(ctx, state));
     }
     return EXIT_CODES.ok;
   }
@@ -219,6 +255,33 @@ function writeInitOutcome(
   writeOut(`Path: ${outcome.repo.path}`);
 }
 
+async function removeFlow(db: DatabaseSync, opts: Options): Promise<RmOutcome | "cancelled"> {
+  const scope = opts.project !== undefined ? `project "${opts.project}" (all its repos)` : `repo "${opts.target}"`;
+  if (!opts.yes) {
+    if (!canPrompt()) {
+      throw new CliError(`Refusing to remove ${scope} without --yes (non-interactive session).`);
+    }
+    const proceed = await confirm(`Remove ${scope}?`, false);
+    if (!proceed) {
+      return "cancelled";
+    }
+  }
+  return runRm({ root: opts.root, project: opts.project, target: opts.target });
+}
+
+function writeRmOutcome(outcome: RmOutcome, json: boolean): void {
+  if (json) {
+    writeOut(JSON.stringify({ schemaVersion: 1, command: "rm", ...outcome }, null, 2));
+    return;
+  }
+  if (outcome.kind === "project" && outcome.project) {
+    writeOut(`Removed project: ${outcome.project.name} (${outcome.project.repoCount} repo(s) unregistered)`);
+  } else if (outcome.repo) {
+    writeOut(`Removed repo: ${outcome.repo.name} (was in project ${outcome.repo.project})`);
+    writeOut(`Path: ${outcome.repo.path}`);
+  }
+}
+
 async function main(): Promise<ExitCode> {
   let opts: Options;
   try {
@@ -264,11 +327,54 @@ async function main(): Promise<ExitCode> {
       const { reposByProject } = listAll(db);
       const repoCounts = new Map<number, number>();
       for (const [id, repos] of reposByProject) repoCounts.set(id, repos.length);
-      writeOut(JSON.stringify(buildLsReport(db, repoCounts), null, 2));
+      writeOut(JSON.stringify(buildLsReport(db, repoCounts, opts.query), null, 2));
     } else {
-      writeOut(formatLsText(db));
+      writeOut(formatLsText(db, opts.query));
       writeUnregisteredHint(db, writeErr);
     }
+    return EXIT_CODES.ok;
+  }
+
+  if (opts.command === "show") {
+    if (opts.name === undefined) {
+      writeErr("Missing project name (usage: pman show <name>)\n\nRun `pman --help` for usage.");
+      return EXIT_CODES.error;
+    }
+    const report = buildShowReport(db, opts.name);
+    if (!report) {
+      writeErr(`Unknown project: ${opts.name}`);
+      return EXIT_CODES.error;
+    }
+    writeOut(opts.json ? JSON.stringify(report, null, 2) : formatShowText(report));
+    return EXIT_CODES.ok;
+  }
+
+  if (opts.command === "update") {
+    const result = await runUpdate(db, { project: opts.project });
+    if (opts.json) {
+      writeOut(JSON.stringify({ schemaVersion: 1, command: "update", ...result }, null, 2));
+    } else {
+      writeOut(formatUpdateText(result));
+    }
+    return EXIT_CODES.ok;
+  }
+
+  if (opts.command === "rm") {
+    let outcome: RmOutcome | "cancelled";
+    try {
+      outcome = await removeFlow(db, opts);
+    } catch (error) {
+      if (error instanceof RmError || error instanceof CliError) {
+        writeErr(error.message);
+        return EXIT_CODES.error;
+      }
+      throw error;
+    }
+    if (outcome === "cancelled") {
+      writeOut("Cancelled.");
+      return EXIT_CODES.ok;
+    }
+    writeRmOutcome(outcome, opts.json);
     return EXIT_CODES.ok;
   }
 
@@ -278,10 +384,11 @@ async function main(): Promise<ExitCode> {
     writeErr(NOT_REGISTERED_HINT);
     return EXIT_CODES.contextMiss;
   }
+  const state = await inspectGitState(ctx.repo.path);
   if (opts.json) {
-    writeOut(JSON.stringify(buildStatusReport(ctx), null, 2));
+    writeOut(JSON.stringify(buildStatusReport(ctx, state), null, 2));
   } else {
-    writeOut(formatStatusText(ctx));
+    writeOut(formatStatusText(ctx, state));
   }
   return EXIT_CODES.ok;
 }

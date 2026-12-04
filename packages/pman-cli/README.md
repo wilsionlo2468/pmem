@@ -26,7 +26,12 @@ cd path/to/your/repo
 pman                 # context view: unregistered? it offers to init (interactive)
 pman init            # register this repo; creates a project from the template
 pman ls              # all projects with their repos, current one marked
-pman status          # project/repo context of the current directory
+pman ls frag         # filtered: only projects/repos matching "frag"
+pman status          # project context + worktree state of this directory
+pman show my-product # full project detail
+pman update          # refresh url/branch from git for every registered repo
+pman rm old-repo     # unregister (asks for confirmation in a terminal)
+pman rm --project old-product --yes   # remove a whole project non-interactively
 ```
 
 Non-interactive (scripts, agents):
@@ -44,21 +49,25 @@ pman init --project my-product \
 
 | Command | Description |
 |---|---|
-| `pman` (no command) | Resolve the current directory: registered → status summary; unregistered → offer init (interactive) or hint (non-interactive, exit 1). |
+| `pman` (no command) | Resolve the current directory: registered → status summary; unregistered → offer init (interactive) or hint (non-interactive, exit 1). Works from any subdirectory of a registered repo. |
 | `pman init` | Register the current repo and attach it to a project. `--project` selects/creates the target. |
-| `pman ls` | List all projects with their repos; `(current)` marks this directory's repo. |
-| `pman status` | Show the project/repo context of the current directory. |
+| `pman ls [query]` | List projects with their repos; optional case-insensitive filter on project/repo names; `(current)` marks this directory's repo. |
+| `pman status` | Show the project/repo context of the current directory, including worktree state (changed files, ahead/behind upstream, last commit). |
+| `pman show <name>` | Full detail of one project: metadata and every registered repo. |
+| `pman update` | Re-inspect registered repos and refresh url/branch/name from git. Scope with `--project <name>`. |
+| `pman rm <repo>` | Unregister a repo (by path or unique name; ambiguous names list their paths). Requires confirmation, or `--yes` non-interactively. |
+| `pman rm --project <name>` | Delete a whole project and unregister all its repos. Same confirmation rules. |
 
 ## Options
 
 | Option | Applies to | Description |
 |---|---|---|
 | `--root <dir>` | all | Operate on `<dir>` instead of the current directory. |
-| `--project <name>` | init | Attach to project `<name>`; created from the template when missing. |
+| `--project <name>` | init, update, rm | init: attach to project `<name>`; created from the template when missing. update/rm: scope to `<name>`. |
 | `--start-date <date>` | init | Project start date `YYYY-MM-DD`. |
 | `--description <text>` | init | Project description. |
 | `--status <text>` | init | Project status (template default: `active`). |
-| `--yes`, `-y` | all | Non-interactive: template defaults, never prompt. |
+| `--yes`, `-y` | all | Non-interactive: template defaults, never prompt; **required for `rm` outside a terminal**. |
 | `--json` | all | Machine-readable JSON on stdout; includes `schemaVersion`. |
 | `-h`, `--help` / `-v`, `--version` | — | Help / version. |
 

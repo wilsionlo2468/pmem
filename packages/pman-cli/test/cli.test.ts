@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
@@ -26,14 +26,17 @@ const FIXED_DATE_ENV = {
 };
 
 /** Create a real git repo with one commit at a fixed date, no remote. */
-async function makeRepo(name: string): Promise<string> {
-  const dir = join(work, name);
+async function makeRepoAt(dir: string): Promise<string> {
   await mkdir(dir, { recursive: true });
   await execa("git", ["-C", dir, "init", "-b", "main"]);
   await execa("git", ["-C", dir, "-c", "user.name=T", "-c", "user.email=t@t.dev", "commit", "--allow-empty", "-m", "c1"], {
     env: { ...process.env, ...FIXED_DATE_ENV },
   });
   return dir;
+}
+
+function makeRepo(name: string): Promise<string> {
+  return makeRepoAt(join(work, name));
 }
 
 function pman(args: string[], cwd?: string) {
@@ -119,6 +122,117 @@ describe("pman cli", () => {
     expect(list.projects[0]!.name).toBe("orion");
     expect(list.projects[0]!.description).toBe("Demo project");
     expect(list.projects[0]!.startDate).toBe("2026-03-01");
+  });
+
+  test("status works from a subdirectory of a registered repo (walk-up resolution)", async () => {
+    const dir = await makeRepo("walker");
+    await pman(["init", "--yes"], dir);
+    const sub = join(dir, "src", "nested");
+    await mkdir(sub, { recursive: true });
+    const result = await pman(["status"], sub);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("Project: walker");
+    expect(result.stdout).toContain("Last commit: 2026-01-15");
+    expect(result.stdout).toContain("Worktree: 0 changed file(s)");
+  });
+
+  test("status --json includes git state", async () => {
+    const dir = await makeRepo("gitstate");
+    await writeFile(join(dir, "dirty.txt"), "changed\n", { flag: "a" });
+    await pman(["init", "--yes"], dir);
+    const result = await pman(["status", "--json"], dir);
+    expect(result.exitCode).toBe(0);
+    const report = JSON.parse(result.stdout) as {
+      schemaVersion: number;
+      git: { dirtyFiles: number; ahead: number | null; behind: number | null; lastCommitDate: string | null; lastCommitSubject: string | null };
+    };
+    expect(report.schemaVersion).toBe(1);
+    expect(report.git.dirtyFiles).toBe(1);
+    expect(report.git.lastCommitDate).toBe("2026-01-15");
+    expect(report.git.lastCommitSubject).toBe("c1");
+    expect(report.git.ahead).toBeNull();
+  });
+
+  test("show prints full project detail; unknown project exits 2", async () => {
+    const dir = await makeRepo("shown");
+    await pman(["init", "--project", "detail", "--description", "shown project", "--yes"], dir);
+    const result = await pman(["show", "detail"], dir);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("Project: detail");
+    expect(result.stdout).toContain("Description: shown project");
+    expect(result.stdout).toContain("Repos:");
+    expect(result.stdout).toContain("registered:");
+
+    const missing = await pman(["show", "nope"], dir);
+    expect(missing.exitCode).toBe(2);
+    expect(missing.stderr).toContain("Unknown project");
+  });
+
+  test("update refreshes branch changes; missing dirs are reported", async () => {
+    const dir = await makeRepo("refresher");
+    await pman(["init", "--yes"], dir);
+    await execa("git", ["-C", dir, "checkout", "-b", "feature-x"]);
+    const result = await pman(["update"], dir);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("updated (branch: main -> feature-x)");
+    expect(result.stdout).toContain("1 updated, 0 missing, 1 checked");
+
+    const status = await pman(["status"], dir);
+    expect(status.stdout).toContain("[feature-x]");
+  });
+
+  test("rm removes a repo by name; refuses without --yes non-interactively", async () => {
+    const dir = await makeRepo("removeme");
+    await pman(["init", "--yes"], dir);
+
+    const refused = await pman(["rm", "removeme"], dir);
+    expect(refused.exitCode).toBe(2);
+    expect(refused.stderr).toContain("Refusing to remove");
+
+    const removed = await pman(["rm", "removeme", "--yes"], dir);
+    expect(removed.exitCode).toBe(0);
+    expect(removed.stdout).toContain("Removed repo: removeme");
+
+    const status = await pman(["status"], dir);
+    expect(status.exitCode).toBe(1);
+  });
+
+  test("rm --project deletes the project and unregisters its repos", async () => {
+    const dir = await makeRepo("inside");
+    await pman(["init", "--project", "gone", "--yes"], dir);
+    const result = await pman(["rm", "--project", "gone", "--yes"], dir);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("Removed project: gone (1 repo(s) unregistered)");
+    const list = JSON.parse((await pman(["ls", "--json"])).stdout) as { projects: unknown[] };
+    expect(list.projects).toHaveLength(0);
+  });
+
+  test("rm with unknown repo exits 2; ambiguous name lists paths", async () => {
+    const dir1 = await makeRepoAt(join(work, "dup1", "twin"));
+    const dir2 = await makeRepoAt(join(work, "dup2", "twin"));
+    await pman(["init", "--project", "p1", "--yes"], dir1);
+    await pman(["init", "--project", "p1", "--yes"], dir2);
+    const ambiguous = await pman(["rm", "twin", "--yes"], dir1);
+    expect(ambiguous.exitCode).toBe(2);
+    expect(ambiguous.stderr).toContain("Ambiguous repo name");
+    expect(ambiguous.stderr).toContain("dup1");
+    expect(ambiguous.stderr).toContain("dup2");
+    const unknown = await pman(["rm", "ghost", "--yes"], dir1);
+    expect(unknown.exitCode).toBe(2);
+    expect(unknown.stderr).toContain("No registered repo matches");
+  });
+
+  test("ls [query] filters projects and repos", async () => {
+    const a = await makeRepo("apple");
+    const b = await makeRepo("banana");
+    await pman(["init", "--project", "fruits", "--yes"], a);
+    await pman(["init", "--project", "tools", "--yes"], b);
+    const filtered = await pman(["ls", "fruits"]);
+    expect(filtered.exitCode).toBe(0);
+    expect(filtered.stdout).toContain("fruits");
+    expect(filtered.stdout).not.toContain("tools");
+    const summary = filtered.stdout.split("\n").at(-1);
+    expect(summary).toContain('1 project(s), 1 repo(s) matching "fruits"');
   });
 
   test("re-init updates instead of duplicating; moving projects works via --project", async () => {

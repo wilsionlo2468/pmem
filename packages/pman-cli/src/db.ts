@@ -173,3 +173,20 @@ export function countRepos(db: DatabaseSync, projectId: number): number {
   const row = db.prepare("SELECT COUNT(*) AS n FROM repos WHERE project_id = ?").get(projectId) as { n: number | bigint };
   return Number(row.n);
 }
+
+export function listRepos(db: DatabaseSync): RepoRow[] {
+  return db.prepare("SELECT * FROM repos ORDER BY name").all() as unknown as RepoRow[];
+}
+
+export function getRepoById(db: DatabaseSync, id: number): RepoRow | undefined {
+  return db.prepare("SELECT * FROM repos WHERE id = ?").get(id) as unknown as RepoRow | undefined;
+}
+
+export function deleteRepo(db: DatabaseSync, id: number): void {
+  db.prepare("DELETE FROM repos WHERE id = ?").run(id);
+}
+
+export function deleteProject(db: DatabaseSync, id: number): void {
+  db.prepare("DELETE FROM repos WHERE project_id = ?").run(id);
+  db.prepare("DELETE FROM projects WHERE id = ?").run(id);
+}

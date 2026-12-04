@@ -48,3 +48,56 @@ export async function inspectGit(dir: string): Promise<GitInfo> {
 export function defaultStartDate(gitInfo: GitInfo): string {
   return gitInfo.firstCommitDate ?? today();
 }
+
+export interface GitState {
+  /** Changed files in the worktree (porcelain entries, untracked included). */
+  dirtyFiles: number | null;
+  /** Commits ahead of the upstream branch, null when no upstream. */
+  ahead: number | null;
+  /** Commits behind the upstream branch, null when no upstream. */
+  behind: number | null;
+  /** Date (YYYY-MM-DD) of HEAD. */
+  lastCommitDate: string | null;
+  /** Subject of HEAD. */
+  lastCommitSubject: string | null;
+}
+
+export const EMPTY_GIT_STATE: GitState = {
+  dirtyFiles: null,
+  ahead: null,
+  behind: null,
+  lastCommitDate: null,
+  lastCommitSubject: null,
+};
+
+/** Live worktree state for a registered repo. Nulls mean "unknown". */
+export async function inspectGitState(dir: string): Promise<GitState> {
+  const status = await git(dir, ["status", "--porcelain"]);
+  const dirtyFiles = status === null ? null : status.split(/\r?\n/).filter((line) => line.length > 0).length;
+
+  const counts = await git(dir, ["rev-list", "--left-right", "--count", "@{upstream}...HEAD"]);
+  let ahead: number | null = null;
+  let behind: number | null = null;
+  if (counts !== null) {
+    const parts = counts.split(/\s+/);
+    if (parts.length === 2) {
+      const parsedBehind = Number.parseInt(parts[0]!, 10);
+      const parsedAhead = Number.parseInt(parts[1]!, 10);
+      behind = Number.isNaN(parsedBehind) ? null : parsedBehind;
+      ahead = Number.isNaN(parsedAhead) ? null : parsedAhead;
+    }
+  }
+
+  const last = await git(dir, ["log", "-1", "--format=%cs%x1f%s"]);
+  let lastCommitDate: string | null = null;
+  let lastCommitSubject: string | null = null;
+  if (last) {
+    const separator = last.indexOf("\u001f");
+    if (separator >= 0) {
+      lastCommitDate = last.slice(0, separator);
+      lastCommitSubject = last.slice(separator + 1);
+    }
+  }
+
+  return { dirtyFiles, ahead, behind, lastCommitDate, lastCommitSubject };
+}
