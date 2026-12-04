@@ -1,6 +1,6 @@
 # Agent skills: sync project state into agent sessions
 
-Status: in progress - `pman brief` shipped (deterministic text/JSON session opener); skill-doc emission and MCP still open
+Status: shipped - `pman brief` + `pman skill install` (claude/agents/generic targets, idempotent, embedded snapshot); MCP server still open
 Owner: wilsonlo
 Introduced: 2026-12-04
 

@@ -734,3 +734,84 @@ describe("pman brief", () => {
     expect(inRepo.stderr).toContain("Unknown project: ghost");
   });
 });
+
+describe("pman skill install", () => {
+  async function makeSkillRepo(name: string): Promise<string> {
+    const dir = await makeRepo(name);
+    await mkdir(join(dir, "docs", "specs"), { recursive: true });
+    await writeFile(join(dir, "docs", "specs", "main.md"), "# Main Spec\n\nContent.\n", "utf8");
+    await pman(["init", "--yes"], dir);
+    await pman(["spec", "add", "docs/specs/main.md"], dir);
+    await pman(["note", "add", "Use pnpm everywhere", "--kind", "decision", "--source", "human"], dir);
+    return dir;
+  }
+
+  test("writes SKILL.md with frontmatter, instructions and a brief snapshot; idempotent", async () => {
+    const dir = await makeSkillRepo("skillrepo");
+    const first = await pman(["skill", "install"], dir);
+    expect(first.exitCode).toBe(0);
+    expect(first.stdout).toContain("Wrote");
+    const skillPath = join(dir, ".claude", "skills", "pman", "SKILL.md");
+    const doc1 = await readFile(skillPath, "utf8");
+
+    const second = await pman(["skill", "install"], dir);
+    expect(second.exitCode).toBe(0);
+    expect(second.stdout).toContain("Updated");
+    expect(await readFile(skillPath, "utf8")).toBe(doc1);
+
+    expect(doc1).toMatch(/^---\nname: pman\ndescription: /);
+    expect(doc1).toContain("# pman - project memory for skillrepo");
+    expect(doc1).toContain("# skillrepo - project brief");
+    expect(doc1).toContain("[ok] docs/specs/main.md");
+    expect(doc1).toContain("Use pnpm everywhere");
+    expect(doc1).toContain("Never run without explicit human approval");
+  });
+
+  test("--print outputs the doc without writing anything", async () => {
+    const dir = await makeSkillRepo("skillprint");
+    const result = await pman(["skill", "install", "--print"], dir);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("# pman - project memory for skillprint");
+    await expect(access(join(dir, ".claude"))).rejects.toThrow();
+  });
+
+  test("agents target embeds between markers and preserves surrounding content", async () => {
+    const dir = await makeSkillRepo("skillagents");
+    await writeFile(join(dir, "AGENTS.md"), "# AGENTS.md\n\nCustom team rules here.\n", "utf8");
+    const first = await pman(["skill", "install", "--target", "agents"], dir);
+    expect(first.exitCode).toBe(0);
+    const after1 = await readFile(join(dir, "AGENTS.md"), "utf8");
+    expect(after1).toContain("Custom team rules here.");
+    expect(after1).toContain("<!-- pman:skill:begin -->");
+    expect(after1).toContain("<!-- pman:skill:end -->");
+    expect(after1.indexOf("Custom team rules")).toBeLessThan(after1.indexOf("<!-- pman:skill:begin -->"));
+
+    const second = await pman(["skill", "install", "--target", "agents", "--json"], dir);
+    expect(second.exitCode).toBe(0);
+    const report = JSON.parse(second.stdout) as { schemaVersion: number; command: string; updated: boolean; path: string };
+    expect(report.schemaVersion).toBe(1);
+    expect(report.command).toBe("skill-install");
+    expect(report.updated).toBe(true);
+    const after2 = await readFile(join(dir, "AGENTS.md"), "utf8");
+    expect(after2).toContain("Custom team rules here.");
+    expect(after2.match(/pman:skill:begin/g)).toHaveLength(1);
+    expect(after2).toContain("# skillagents - project brief");
+  });
+
+  test("generic target and scope/target errors", async () => {
+    const dir = await makeSkillRepo("skillgeneric");
+    const generic = await pman(["skill", "install", "--target", "generic"], dir);
+    expect(generic.exitCode).toBe(0);
+    expect(generic.stdout).toContain(join(".pman", "SKILL.md"));
+    expect(await readFile(join(dir, ".pman", "SKILL.md"), "utf8")).toContain("# pman - project memory for skillgeneric");
+
+    const orphan = await makeRepo("noskill");
+    const bad = await pman(["skill", "install"], orphan);
+    expect(bad.exitCode).toBe(2);
+    expect(bad.stderr).toContain("must run inside a registered repo");
+
+    const unknown = await pman(["skill", "install", "--target", "stuff"], dir);
+    expect(unknown.exitCode).toBe(2);
+    expect(unknown.stderr).toContain("Unknown skill target: stuff");
+  });
+});

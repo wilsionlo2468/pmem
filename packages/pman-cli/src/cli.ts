@@ -25,6 +25,7 @@ import {
 } from "./specs.js";
 import { runStack, StackError, formatStackText } from "./stack.js";
 import { runBrief, BriefError, formatBriefText } from "./brief.js";
+import { runSkillInstall, SkillError, SKILL_TARGETS, type SkillTarget } from "./skill.js";
 import { runSbom, SbomError, formatSbomText } from "./sbom.js";
 import { ScopeError } from "./scope.js";
 import { NOTE_KINDS, NOTE_SOURCES, getSpecById, type NoteKind, type NoteSource } from "./db.js";
@@ -33,7 +34,7 @@ import { EXIT_CODES, type ExitCode } from "./exit-codes.js";
 
 class CliError extends Error {}
 
-const COMMANDS = ["init", "ls", "status", "show", "update", "rm", "note", "recall", "spec", "stack", "sbom", "brief"] as const;
+const COMMANDS = ["init", "ls", "status", "show", "update", "rm", "note", "recall", "spec", "stack", "sbom", "brief", "skill"] as const;
 type Command = (typeof COMMANDS)[number];
 
 interface Options {
@@ -52,6 +53,8 @@ interface Options {
   title?: string;
   out?: string;
   format?: string;
+  target?: SkillTarget;
+  print: boolean;
   all: boolean;
   positional: string[];
   yes: boolean;
@@ -125,6 +128,13 @@ Commands:
          (decisions first), and the agent write-back contract. Deterministic
          output; --json carries schemaVersion 1.
 
+  skill install [--target claude|agents|generic] [--print]
+         Generate an agent skill document for this repo: session-start
+         instructions, the write-back contract, and an embedded pman brief
+         snapshot so agents work even without pman installed. Targets:
+         .claude/skills/pman/SKILL.md (default), AGENTS.md (section between
+         pman markers, idempotent), .pman/SKILL.md. --print writes nothing.
+
 Note kinds: decision | fact | event | say
 Note sources: human | agent | cli
 
@@ -149,6 +159,8 @@ Options:
                           markdown heading, else the file name)
   --out <file>            sbom: write the CycloneDX document to <file>
   --format <format>       sbom: output format (default: cyclonedx)
+  --target <target>       skill install: claude (default) | agents | generic
+  --print                 skill install: print the doc to stdout, write nothing
   --ci                    spec check / sbom: deterministic output; spec check
                           exits 2 on drift
   --all                   recall: search every project, not just the context;
@@ -180,7 +192,7 @@ function getVersion(): string {
 }
 
 function parseArgs(argv: readonly string[]): Options {
-  const opts: Options = { all: false, positional: [], yes: false, json: false, ci: false, help: false, version: false };
+  const opts: Options = { all: false, positional: [], yes: false, json: false, ci: false, print: false, help: false, version: false };
   let sawCommand = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
@@ -249,6 +261,17 @@ function parseArgs(argv: readonly string[]): Options {
         opts.format = format;
         break;
       }
+      case "--target": {
+        const target = valueOf("--target");
+        if (!(SKILL_TARGETS as readonly string[]).includes(target)) {
+          throw new CliError(`Unknown skill target: ${target} (expected: ${SKILL_TARGETS.join(", ")})`);
+        }
+        opts.target = target as SkillTarget;
+        break;
+      }
+      case "--print":
+        opts.print = true;
+        break;
       case "--root":
         opts.root = valueOf("--root");
         break;
@@ -354,6 +377,14 @@ function validatePositionals(opts: Options): void {
     case "brief":
       if (pos.length > 0) throw new CliError(`Unexpected argument: ${pos[0]}`);
       break;
+    case "skill": {
+      const sub = pos[0];
+      if (sub !== "install") {
+        throw new CliError(`Unknown skill subcommand: ${sub ?? "(none)"} (expected: install)`);
+      }
+      if (pos.length > 1) throw new CliError(`Unexpected argument: ${pos[1]}`);
+      break;
+    }
   }
 }
 
@@ -879,6 +910,33 @@ async function main(): Promise<ExitCode> {
     }
   }
 
+  if (opts.command === "skill") {
+    try {
+      const result = runSkillInstall({ target: opts.target, root: opts.root, print: opts.print });
+      if (opts.print) {
+        writeOut(result.doc);
+      } else if (opts.json) {
+        writeOut(
+          JSON.stringify(
+            { schemaVersion: 1, command: "skill-install", target: result.target, path: result.path, wrote: result.wrote, updated: result.updated },
+            null,
+            2,
+          ),
+        );
+      } else {
+        writeOut(`${result.updated ? "Updated" : "Wrote"} ${result.path}`);
+        if (result.target === "agents") writeErr("Embedded the pman section in AGENTS.md between pman markers.");
+      }
+      return EXIT_CODES.ok;
+    } catch (error) {
+      if (error instanceof SkillError || error instanceof CliError) {
+        writeErr(error.message);
+        return EXIT_CODES.error;
+      }
+      throw error;
+    }
+  }
+
   // command === "status"
   const ctx = resolveContext(db, opts.root);
   if (!ctx.repo) {
@@ -907,6 +965,7 @@ main().then(
       error instanceof StackError ||
       error instanceof SbomError ||
       error instanceof BriefError ||
+      error instanceof SkillError ||
       error instanceof ScopeError
     ) {
       writeErr(`pman: ${error.message}`);

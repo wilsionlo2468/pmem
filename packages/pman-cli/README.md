@@ -50,6 +50,7 @@ pman init --project my-product \
 | Command | Description |
 |---|---|
 | `pman brief` | One-command session opener for humans and agents: project metadata, repos, specs with drift status, stack overview, recent notes (decisions first), and the agent write-back contract. Deterministic; `--json` carries schemaVersion 1. |
+| `pman skill install` | Generate an agent skill document for this repo: session-start instructions, the write-back contract, and an embedded `pman brief` snapshot (agents work without pman installed). Targets: `.claude/skills/pman/SKILL.md` (default), `AGENTS.md` (idempotent marked section), `.pman/SKILL.md`. `--print` previews without writing. |
 | `pman` (no command) | Resolve the current directory: registered → status summary; unregistered → offer init (interactive) or hint (non-interactive, exit 1). Works from any subdirectory of a registered repo. |
 | `pman init` | Register the current repo and attach it to a project. `--project` selects/creates the target. |
 | `pman ls [query]` | List projects with their repos; optional case-insensitive filter on project/repo names; `(current)` marks this directory's repo. |
