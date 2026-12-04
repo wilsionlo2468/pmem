@@ -12,13 +12,27 @@ import { buildShowReport, formatShowText } from "./show.js";
 import { runUpdate, formatUpdateText, type UpdateResult } from "./update.js";
 import { runNoteAdd, runNoteRemove, findNote, NoteError, formatNoteAdded, type NoteWithProject } from "./notes.js";
 import { runRecall, RecallError, formatRecallText } from "./recall.js";
-import { NOTE_KINDS, NOTE_SOURCES, type NoteKind, type NoteSource } from "./db.js";
+import {
+  runSpecAdd,
+  runSpecList,
+  runSpecCheck,
+  runSpecRemove,
+  runSpecUpdate,
+  SpecError,
+  formatSpecListText,
+  formatSpecCheckText,
+  type SpecWithRepo,
+} from "./specs.js";
+import { runStack, StackError, formatStackText } from "./stack.js";
+import { runSbom, SbomError, formatSbomText } from "./sbom.js";
+import { ScopeError } from "./scope.js";
+import { NOTE_KINDS, NOTE_SOURCES, getSpecById, type NoteKind, type NoteSource } from "./db.js";
 import { canPrompt, confirm } from "./prompt.js";
 import { EXIT_CODES, type ExitCode } from "./exit-codes.js";
 
 class CliError extends Error {}
 
-const COMMANDS = ["init", "ls", "status", "show", "update", "rm", "note", "recall"] as const;
+const COMMANDS = ["init", "ls", "status", "show", "update", "rm", "note", "recall", "spec", "stack", "sbom"] as const;
 type Command = (typeof COMMANDS)[number];
 
 interface Options {
@@ -34,10 +48,14 @@ interface Options {
   since?: string;
   limit?: number;
   source?: NoteSource;
+  title?: string;
+  out?: string;
+  format?: string;
   all: boolean;
   positional: string[];
   yes: boolean;
   json: boolean;
+  ci: boolean;
   help: boolean;
   version: boolean;
 }
@@ -75,6 +93,30 @@ Commands:
          Full-text recall of notes (text + tags). Without a query: the most
          recent notes. Scope: current project, or --project <name>, or --all
          for cross-project recall.
+  spec add <path> [...] [--title T]
+         Register (or re-baseline) spec documents. The file must live inside
+         a registered repo; content is hashed (sha256) as the baseline.
+  spec ls [query]
+         List registered specs with staleness status (ok / changed / missing);
+         optional case-insensitive filter on path/title/repo.
+  spec check [--ci]
+         Verify every spec in scope against its registered content hash.
+         With --ci: deterministic output and exit code 2 when any spec
+         changed or is missing (CI gate).
+  spec update <id>
+         Re-baseline one spec after an intentional edit.
+  spec rm <id>
+         Remove a spec registration (confirmation / --yes like rm).
+  stack [--project P | --all]
+         Tech stack overview from manifests (package.json, pyproject.toml,
+         go.mod, Cargo.toml) plus lockfile-derived package managers and
+         framework hints. Best-effort, read-only, never stored.
+  sbom [--format cyclonedx] [--out FILE] [--ci] [--project P | --all]
+         Generate a CycloneDX 1.5 SBOM from lockfiles (package-lock.json,
+         pnpm-lock.yaml, yarn.lock, go.sum, Cargo.lock, poetry.lock,
+         uv.lock). Components are deduplicated and sorted. --json prints the
+         raw CycloneDX document; --ci omits the wall-clock timestamp so the
+         output is fully deterministic.
 
 Note kinds: decision | fact | event | say
 Note sources: human | agent | cli
@@ -95,7 +137,14 @@ Options:
   --since <date>          recall: only notes created on/after ISO date-time
   --limit <n>             recall: max notes (default: 20)
   --source <source>       note add: human (default) | agent | cli
-  --all                   recall: search every project, not just the context
+  --title <text>          spec add: override the spec title (default: first
+                          markdown heading, else the file name)
+  --out <file>            sbom: write the CycloneDX document to <file>
+  --format <format>       sbom: output format (default: cyclonedx)
+  --ci                    spec check / sbom: deterministic output; spec check
+                          exits 2 on drift
+  --all                   recall: search every project, not just the context;
+                          stack/sbom/spec: scope to every project
   --yes, -y               Non-interactive: accept template defaults, never
                           prompt; required for rm/note rm outside a terminal
   --json                  Machine-readable JSON on stdout (includes schemaVersion)
@@ -109,7 +158,8 @@ Database:
 Exit codes:
   0  success
   1  context miss - current directory is not registered
-  2  error - bad usage, not a git repository, or invalid input
+  2  error - bad usage, not a git repository, invalid input, or spec drift
+     under spec check --ci
   3  internal - unexpected failure
 
 stdout carries results only; prompts and hints go to stderr.
@@ -122,7 +172,7 @@ function getVersion(): string {
 }
 
 function parseArgs(argv: readonly string[]): Options {
-  const opts: Options = { all: false, positional: [], yes: false, json: false, help: false, version: false };
+  const opts: Options = { all: false, positional: [], yes: false, json: false, ci: false, help: false, version: false };
   let sawCommand = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
@@ -174,6 +224,23 @@ function parseArgs(argv: readonly string[]): Options {
       case "--all":
         opts.all = true;
         break;
+      case "--ci":
+        opts.ci = true;
+        break;
+      case "--title":
+        opts.title = valueOf("--title");
+        break;
+      case "--out":
+        opts.out = valueOf("--out");
+        break;
+      case "--format": {
+        const format = valueOf("--format");
+        if (format !== "cyclonedx") {
+          throw new CliError(`Unknown SBOM format: ${format} (expected: cyclonedx)`);
+        }
+        opts.format = format;
+        break;
+      }
       case "--root":
         opts.root = valueOf("--root");
         break;
@@ -258,6 +325,23 @@ function validatePositionals(opts: Options): void {
       break;
     }
     case "recall":
+      break;
+    case "spec": {
+      const sub = pos[0];
+      if (sub !== "add" && sub !== "ls" && sub !== "rm" && sub !== "check" && sub !== "update") {
+        throw new CliError(`Unknown spec subcommand: ${sub ?? "(none)"} (expected: add, ls, rm, check, update)`);
+      }
+      if (sub === "add" && pos.length < 2) throw new CliError("Missing spec path (usage: pman spec add <path> [...])");
+      if (sub === "ls" && pos.length > 2) throw new CliError(`Unexpected argument: ${pos[2]}`);
+      if (sub === "rm" && pos.length !== 2) throw new CliError("Missing spec id (usage: pman spec rm <id>)");
+      if (sub === "update" && pos.length !== 2) throw new CliError("Missing spec id (usage: pman spec update <id>)");
+      break;
+    }
+    case "stack":
+      if (pos.length > 0) throw new CliError(`Unexpected argument: ${pos[0]}`);
+      break;
+    case "sbom":
+      if (pos.length > 0) throw new CliError(`Unexpected argument: ${pos[0]}`);
       break;
   }
 }
@@ -427,6 +511,158 @@ async function noteFlow(db: DatabaseSync, opts: Options): Promise<ExitCode> {
   return EXIT_CODES.ok;
 }
 
+function specToProjectJson(spec: SpecWithRepo): Record<string, unknown> {
+  return {
+    id: spec.id,
+    path: spec.path,
+    title: spec.title,
+    repo: spec.repo_name,
+    project: spec.project_name,
+    bytes: spec.bytes,
+    registeredAt: spec.registered_at,
+    updatedAt: spec.updated_at,
+  };
+}
+
+async function specFlow(db: DatabaseSync, opts: Options): Promise<ExitCode> {
+  const sub = opts.positional[0];
+  if (sub === "add") {
+    const entries = runSpecAdd({
+      paths: opts.positional.slice(1),
+      title: opts.title,
+      project: opts.project,
+      root: opts.root,
+    });
+    if (opts.json) {
+      writeOut(JSON.stringify({ schemaVersion: 1, command: "spec-add", specs: entries }, null, 2));
+    } else {
+      for (const entry of entries) {
+        writeOut(`${entry.created ? "Registered" : "Re-baselined"} spec #${entry.id}: ${entry.path} (${entry.repo})`);
+      }
+    }
+    return EXIT_CODES.ok;
+  }
+
+  if (sub === "ls") {
+    const result = runSpecList({ project: opts.project, all: opts.all, root: opts.root, query: opts.positional[1] });
+    if (opts.json) {
+      const changed = result.entries.filter((entry) => entry.status === "changed").length;
+      const missing = result.entries.filter((entry) => entry.status === "missing").length;
+      writeOut(
+        JSON.stringify(
+          {
+            schemaVersion: 1,
+            command: "spec-ls",
+            project: result.projectName,
+            specs: result.entries.map((entry) => ({
+              id: entry.spec.id,
+              status: entry.status,
+              path: entry.spec.path,
+              title: entry.spec.title,
+              repo: entry.spec.repo_name,
+              bytes: entry.bytes || entry.spec.bytes,
+              registeredAt: entry.spec.registered_at,
+            })),
+            summary: { count: result.entries.length, changed, missing },
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      writeOut(formatSpecListText(result));
+    }
+    return EXIT_CODES.ok;
+  }
+
+  if (sub === "check") {
+    const result = runSpecCheck({ project: opts.project, all: opts.all, root: opts.root, ci: opts.ci });
+    if (opts.json) {
+      const summary = {
+        total: result.entries.length,
+        ok: result.entries.filter((entry) => entry.status === "ok").length,
+        changed: result.entries.filter((entry) => entry.status === "changed").length,
+        missing: result.entries.filter((entry) => entry.status === "missing").length,
+      };
+      writeOut(
+        JSON.stringify(
+          {
+            schemaVersion: 1,
+            command: "spec-check",
+            project: result.projectName,
+            ci: result.ci,
+            results: result.entries.map((entry) => ({
+              id: entry.spec.id,
+              status: entry.status,
+              path: entry.spec.path,
+              repo: entry.spec.repo_name,
+              title: entry.spec.title,
+            })),
+            summary,
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      writeOut(formatSpecCheckText(result));
+    }
+    return result.ci && result.drift ? EXIT_CODES.error : EXIT_CODES.ok;
+  }
+
+  if (sub === "update") {
+    const id = Number.parseInt(opts.positional[1]!, 10);
+    const result = runSpecUpdate({ id });
+    if (opts.json) {
+      writeOut(
+        JSON.stringify(
+          {
+            schemaVersion: 1,
+            command: "spec-update",
+            spec: specToProjectJson(result.spec),
+            hash: result.hash,
+            bytes: result.bytes,
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      writeOut(`Re-baselined spec #${id}: ${result.spec.path} (${result.bytes} bytes)`);
+    }
+    return EXIT_CODES.ok;
+  }
+
+  // sub === "rm"
+  const id = Number.parseInt(opts.positional[1]!, 10);
+  const existing = getSpecById(db, id);
+  if (!existing) {
+    writeErr(`No spec #${id}`);
+    return EXIT_CODES.error;
+  }
+  if (!opts.yes) {
+    if (!canPrompt()) {
+      throw new CliError(`Refusing to remove spec #${id} without --yes (non-interactive session).`);
+    }
+    const proceed = await confirm(`Remove spec #${id} [${existing.path}]?`, false);
+    if (!proceed) {
+      writeOut("Cancelled.");
+      return EXIT_CODES.ok;
+    }
+  }
+  const removed = runSpecRemove({ id });
+  if (!removed) {
+    writeErr(`No spec #${id}`);
+    return EXIT_CODES.error;
+  }
+  if (opts.json) {
+    writeOut(JSON.stringify({ schemaVersion: 1, command: "spec-rm", removed: specToProjectJson(removed) }, null, 2));
+  } else {
+    writeOut(`Removed spec #${id}: ${removed.path}`);
+  }
+  return EXIT_CODES.ok;
+}
+
 async function main(): Promise<ExitCode> {
   let opts: Options;
   try {
@@ -570,6 +806,54 @@ async function main(): Promise<ExitCode> {
     return EXIT_CODES.ok;
   }
 
+  if (opts.command === "spec") {
+    try {
+      return await specFlow(db, opts);
+    } catch (error) {
+      if (error instanceof SpecError || error instanceof ScopeError || error instanceof CliError) {
+        writeErr(error.message);
+        return EXIT_CODES.error;
+      }
+      throw error;
+    }
+  }
+
+  if (opts.command === "stack") {
+    try {
+      const report = runStack({ project: opts.project, all: opts.all, root: opts.root });
+      if (opts.json) {
+        writeOut(JSON.stringify(report, null, 2));
+      } else {
+        writeOut(formatStackText(report));
+      }
+      return EXIT_CODES.ok;
+    } catch (error) {
+      if (error instanceof StackError || error instanceof ScopeError) {
+        writeErr(error.message);
+        return EXIT_CODES.error;
+      }
+      throw error;
+    }
+  }
+
+  if (opts.command === "sbom") {
+    try {
+      const result = runSbom({ project: opts.project, all: opts.all, root: opts.root, out: opts.out, ci: opts.ci });
+      if (opts.json) {
+        writeOut(JSON.stringify(result.bom, null, 2));
+      } else {
+        writeOut(formatSbomText(result));
+      }
+      return EXIT_CODES.ok;
+    } catch (error) {
+      if (error instanceof SbomError || error instanceof ScopeError) {
+        writeErr(error.message);
+        return EXIT_CODES.error;
+      }
+      throw error;
+    }
+  }
+
   // command === "status"
   const ctx = resolveContext(db, opts.root);
   if (!ctx.repo) {
@@ -590,7 +874,15 @@ main().then(
     process.exitCode = code;
   },
   (error: unknown) => {
-    if (error instanceof InitError || error instanceof NoteError || error instanceof RecallError) {
+    if (
+      error instanceof InitError ||
+      error instanceof NoteError ||
+      error instanceof RecallError ||
+      error instanceof SpecError ||
+      error instanceof StackError ||
+      error instanceof SbomError ||
+      error instanceof ScopeError
+    ) {
       writeErr(`pman: ${error.message}`);
       process.exitCode = EXIT_CODES.error;
       return;

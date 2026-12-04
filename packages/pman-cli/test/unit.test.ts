@@ -40,7 +40,7 @@ describe("db", () => {
   test("openDb migrates to the current schema version", () => {
     const db = openTempDb();
     const row = db.prepare("PRAGMA user_version").get() as { user_version: number | bigint };
-    expect(Number(row.user_version)).toBe(2);
+    expect(Number(row.user_version)).toBe(3);
     const journal = db.prepare("PRAGMA journal_mode").get() as { journal_mode: string };
     expect(String(journal.journal_mode).toLowerCase()).toBe("wal");
   });
@@ -55,6 +55,20 @@ describe("db", () => {
     db.prepare("DELETE FROM notes WHERE id = ?").run(note.id);
     const after = db.prepare("SELECT COUNT(*) AS n FROM notes_fts").get() as { n: number | bigint };
     expect(Number(after.n)).toBe(0);
+  });
+
+  test("migration v3 creates specs unique per (repo, path)", () => {
+    const db = openTempDb();
+    db.prepare("INSERT INTO projects (name, description, start_date, status, created_at, updated_at) VALUES ('p', '', '2026-01-01', 'active', 'x', 'x')").run();
+    const project = db.prepare("SELECT id FROM projects WHERE name = 'p'").get() as { id: number };
+    db.prepare("INSERT INTO repos (project_id, path, name, url, branch, registered_at) VALUES (?, 'C:/r', 'r', NULL, NULL, 'x')").run(project.id);
+    const repo = db.prepare("SELECT id FROM repos WHERE name = 'r'").get() as { id: number };
+    const insert = db.prepare(
+      "INSERT INTO specs (project_id, repo_id, path, title, hash, bytes, registered_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'x', 'x')",
+    );
+    insert.run(project.id, repo.id, "docs/spec.md", "Spec", "aa", 10);
+    expect(() => insert.run(project.id, repo.id, "docs/spec.md", "Spec", "bb", 10)).toThrow();
+    expect(() => insert.run(project.id, repo.id, "docs/other.md", "Spec", "cc", 10)).not.toThrow();
   });
 
   test("projects and repos round-trip; repos are unique by path key", () => {

@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile, access } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile, readFile, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
@@ -407,5 +407,218 @@ describe("pman cli", () => {
     const result = await pman(["note", "poke"], dir);
     expect(result.exitCode).toBe(2);
     expect(result.stderr).toContain("Unknown note subcommand");
+  });
+});
+
+describe("pman spec", () => {
+  async function makeSpecRepo(name: string): Promise<string> {
+    const dir = await makeRepo(name);
+    await mkdir(join(dir, "docs"), { recursive: true });
+    await writeFile(join(dir, "docs", "spec.md"), "# Auth Spec\n\nTokens are rotated weekly.\n", "utf8");
+    await pman(["init", "--yes"], dir);
+    return dir;
+  }
+
+  test("spec add registers with heading title, ls reports ok, check passes", async () => {
+    const dir = await makeSpecRepo("specok");
+    const added = await pman(["spec", "add", "docs/spec.md"], dir);
+    expect(added.exitCode).toBe(0);
+    expect(added.stdout).toContain("Registered spec #1: docs/spec.md");
+
+    const list = await pman(["spec", "ls"], dir);
+    expect(list.exitCode).toBe(0);
+    expect(list.stdout).toContain("[ok]");
+    expect(list.stdout).toContain("Auth Spec");
+
+    const check = await pman(["spec", "check"], dir);
+    expect(check.exitCode).toBe(0);
+    expect(check.stdout).toContain("Summary: 1 ok, 0 changed, 0 missing");
+  });
+
+  test("spec check --ci exits 2 on content drift and --json reports it", async () => {
+    const dir = await makeSpecRepo("drift");
+    await pman(["spec", "add", "docs/spec.md"], dir);
+    await writeFile(join(dir, "docs", "spec.md"), "# Auth Spec\n\nRotated daily now.\n", "utf8");
+
+    const report = await pman(["spec", "check"], dir);
+    expect(report.exitCode).toBe(0);
+    expect(report.stdout).toContain("[changed]");
+
+    const gate = await pman(["spec", "check", "--ci"], dir);
+    expect(gate.exitCode).toBe(2);
+    expect(gate.stdout).toContain("[changed]");
+
+    const json = JSON.parse((await pman(["spec", "check", "--ci", "--json"], dir)).stdout) as {
+      schemaVersion: number;
+      command: string;
+      results: { status: string }[];
+      summary: { ok: number; changed: number };
+    };
+    expect(json.schemaVersion).toBe(1);
+    expect(json.command).toBe("spec-check");
+    expect(json.results[0]!.status).toBe("changed");
+    expect(json.summary).toEqual({ total: 1, ok: 0, changed: 1, missing: 0 });
+  });
+
+  test("spec update re-baselines after an intentional edit", async () => {
+    const dir = await makeSpecRepo("rebase");
+    await pman(["spec", "add", "docs/spec.md"], dir);
+    await writeFile(join(dir, "docs", "spec.md"), "# Auth Spec v2\n", "utf8");
+    const updated = await pman(["spec", "update", "1"], dir);
+    expect(updated.exitCode).toBe(0);
+    expect(updated.stdout).toContain("Re-baselined spec #1");
+    const gate = await pman(["spec", "check", "--ci"], dir);
+    expect(gate.exitCode).toBe(0);
+    expect(gate.stdout).toContain("Summary: 1 ok, 0 changed, 0 missing");
+  });
+
+  test("spec ls flags missing files and reports missing under --ci", async () => {
+    const dir = await makeSpecRepo("vanished");
+    await pman(["spec", "add", "docs/spec.md"], dir);
+    await rm(join(dir, "docs", "spec.md"));
+    const check = await pman(["spec", "check", "--ci"], dir);
+    expect(check.exitCode).toBe(2);
+    expect(check.stdout).toContain("[missing]");
+  });
+
+  test("spec add outside a registered repo exits 2; unknown project scope exits 2", async () => {
+    const orphan = await makeRepo("orphan-spec");
+    await writeFile(join(orphan, "x.md"), "# X\n", "utf8");
+    const outside = await pman(["spec", "add", "x.md"], orphan);
+    expect(outside.exitCode).toBe(2);
+    expect(outside.stderr).toContain("No registered repo contains");
+
+    const dir = await makeSpecRepo("specscope");
+    const bad = await pman(["spec", "ls", "--project", "ghost"], dir);
+    expect(bad.exitCode).toBe(2);
+    expect(bad.stderr).toContain("Unknown project: ghost");
+  });
+
+  test("spec rm removes with --yes and refuses without it non-interactively", async () => {
+    const dir = await makeSpecRepo("spectrum");
+    await pman(["spec", "add", "docs/spec.md"], dir);
+    const refused = await pman(["spec", "rm", "1"], dir);
+    expect(refused.exitCode).toBe(2);
+    expect(refused.stderr).toContain("--yes");
+    const removed = await pman(["spec", "rm", "1", "--yes", "--json"], dir);
+    expect(removed.exitCode).toBe(0);
+    const report = JSON.parse(removed.stdout) as { schemaVersion: number; command: string; removed: { id: number; path: string } };
+    expect(report.command).toBe("spec-rm");
+    expect(report.removed.path).toBe("docs/spec.md");
+    const list = await pman(["spec", "ls"], dir);
+    expect(list.stdout).toContain("No specs registered");
+  });
+});
+
+describe("pman stack", () => {
+  test("reports manifests, frameworks and package managers; aggregates across repos", async () => {
+    const nodeDir = await makeRepo("nodeapp");
+    await writeFile(
+      join(nodeDir, "package.json"),
+      JSON.stringify({ name: "nodeapp", version: "1.0.0", dependencies: { react: "^18.0.0" }, devDependencies: { typescript: "^5.0.0" } }),
+      "utf8",
+    );
+    await writeFile(join(nodeDir, "package-lock.json"), "{}", "utf8");
+    await pman(["init", "--yes"], nodeDir);
+
+    const stack = await pman(["stack"], nodeDir);
+    expect(stack.exitCode).toBe(0);
+    expect(stack.stdout).toContain("languages: node");
+    expect(stack.stdout).toContain("pm: npm");
+    expect(stack.stdout).toContain("frameworks: react, typescript");
+
+    const goDir = await makeRepo("gosvc");
+    await writeFile(join(goDir, "go.mod"), "module example.com/gosvc\n\ngo 1.22\n\nrequire (\n\tgithub.com/gin-gonic/gin v1.9.1\n)\n", "utf8");
+    await writeFile(join(goDir, "go.sum"), "", "utf8");
+    await pman(["init", "--project", "nodeapp", "--yes"], goDir);
+
+    const aggregate = await pman(["stack"], nodeDir);
+    expect(aggregate.stdout).toContain("Overview: languages go, node | frameworks gin, react, typescript");
+  });
+
+  test("stack --json carries schemaVersion and summary; repo without manifests is reported", async () => {
+    const dir = await makeRepo("bare");
+    await pman(["init", "--yes"], dir);
+    const result = await pman(["stack", "--json"], dir);
+    expect(result.exitCode).toBe(0);
+    const report = JSON.parse(result.stdout) as {
+      schemaVersion: number;
+      command: string;
+      repos: { repo: string; missing: boolean; manifests: unknown[] }[];
+      summary: { repoCount: number };
+    };
+    expect(report.schemaVersion).toBe(1);
+    expect(report.command).toBe("stack");
+    expect(report.repos[0]!.repo).toBe("bare");
+    expect(report.repos[0]!.manifests).toHaveLength(0);
+    expect(report.summary.repoCount).toBe(1);
+  });
+});
+
+describe("pman sbom", () => {
+  const LOCK = JSON.stringify({
+    name: "nodeapp",
+    lockfileVersion: 3,
+    packages: {
+      "": { name: "nodeapp", version: "1.0.0" },
+      "node_modules/react": { version: "18.2.0" },
+      "node_modules/@scope/widget": { version: "2.1.3" },
+      "node_modules/react/node_modules/loose-envify": { version: "1.4.0" },
+    },
+  });
+
+  test("emits a valid deterministic CycloneDX document under --ci", async () => {
+    const dir = await makeRepo("sbomrepo");
+    await writeFile(join(dir, "package-lock.json"), LOCK, "utf8");
+    await pman(["init", "--yes"], dir);
+
+    const first = await pman(["sbom", "--json", "--ci"], dir);
+    expect(first.exitCode).toBe(0);
+    const second = await pman(["sbom", "--json", "--ci"], dir);
+    expect(second.stdout).toBe(first.stdout);
+
+    const bom = JSON.parse(first.stdout) as {
+      bomFormat: string;
+      specVersion: string;
+      serialNumber: string;
+      version: number;
+      metadata: { component: { name: string }; timestamp?: string };
+      components: { type: string; name: string; version: string; purl: string }[];
+    };
+    expect(bom.bomFormat).toBe("CycloneDX");
+    expect(bom.specVersion).toBe("1.5");
+    expect(bom.serialNumber).toMatch(/^urn:uuid:[0-9a-f-]{36}$/);
+    expect(bom.metadata.timestamp).toBeUndefined();
+    expect(bom.metadata.component.name).toBe("nodeapp");
+    const purls = bom.components.map((component) => component.purl);
+    expect(purls).toContain("pkg:npm/react@18.2.0");
+    expect(purls).toContain("pkg:npm/%40scope/widget@2.1.3");
+    expect(purls).toContain("pkg:npm/loose-envify@1.4.0");
+    expect(purls).toEqual([...purls].sort());
+    expect(bom.components).toHaveLength(3);
+  });
+
+  test("default mode includes a timestamp, aggregates projects, and writes --out", async () => {
+    const dir = await makeRepo("sbomagg");
+    await writeFile(join(dir, "package-lock.json"), LOCK, "utf8");
+    await pman(["init", "--yes"], dir);
+
+    const withTs = JSON.parse((await pman(["sbom", "--json"], dir)).stdout) as { metadata: { timestamp?: string } };
+    expect(withTs.metadata.timestamp).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    const outPath = join(dir, "bom.cdx.json");
+    const written = await pman(["sbom", "--out", "bom.cdx.json"], dir);
+    expect(written.exitCode).toBe(0);
+    expect(written.stdout).toContain("Wrote SBOM");
+    const file = JSON.parse(await readFile(outPath, "utf8")) as { bomFormat: string; components: unknown[] };
+    expect(file.bomFormat).toBe("CycloneDX");
+    expect(file.components).toHaveLength(3);
+  });
+
+  test("without scope it exits 2 with a scope hint", async () => {
+    const dir = await makeRepo("nosbom");
+    const result = await pman(["sbom"], dir);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("Cannot determine scope");
   });
 });

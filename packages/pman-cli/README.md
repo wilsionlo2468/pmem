@@ -60,16 +60,28 @@ pman init --project my-product \
 | `pman note add <text>` | Record a project memory: `--kind decision` (default) / `fact` / `event` / `say`, `--tags a,b`, `--source human/agent/cli`. Project resolved from the current directory or `--project`. |
 | `pman note rm <id>` | Delete a note by id (confirmation / `--yes`). |
 | `pman recall [query]` | Full-text recall over notes (FTS5, text + tags). Without a query: most recent notes. Scope: current project, `--project <name>`, or `--all` for cross-project memory. Filters: `--kind`, `--tag`, `--since`, `--limit`. |
+| `pman spec add <path> [...]` | Register spec documents (must live inside a registered repo). Title comes from `--title`, the first markdown heading, or the file name. Content is sha256-hashed as the staleness baseline. Re-adding a path re-baselines it. |
+| `pman spec ls [query]` | List registered specs with staleness status (`ok` / `changed` / `missing`); filter on path/title/repo. |
+| `pman spec check` | Verify every spec in scope against its registered hash. Report only by default; add `--ci` for a gate: deterministic output, exit 2 on any drift. |
+| `pman spec update <id>` | Re-baseline one spec after an intentional edit. |
+| `pman spec rm <id>` | Remove a spec registration (confirmation / `--yes`). |
+| `pman stack` | Tech stack overview per repo from manifests (`package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`): languages, frameworks, package managers (from lockfiles). Best-effort and read-only; never stored. |
+| `pman sbom` | CycloneDX 1.5 SBOM built from lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `go.sum`, `Cargo.lock`, `poetry.lock`, `uv.lock`). Deduplicated, sorted, deterministic under `--ci`. `--out <file>` writes it to disk. |
 
 ## Options
 
 | Option | Applies to | Description |
 |---|---|---|
 | `--root <dir>` | all | Operate on `<dir>` instead of the current directory. |
-| `--project <name>` | init, update, rm | init: attach to project `<name>`; created from the template when missing. update/rm: scope to `<name>`. |
+| `--project <name>` | init, update, rm, note, recall, spec, stack, sbom | init: attach to project `<name>`; created from the template when missing. update/rm: scope to `<name>`. note/recall/spec/stack/sbom: explicit project scope. |
 | `--start-date <date>` | init | Project start date `YYYY-MM-DD`. |
 | `--description <text>` | init | Project description. |
 | `--status <text>` | init | Project status (template default: `active`). |
+| `--all` | recall, spec, stack, sbom | Scope to every project (cross-project recall / repo-wide aggregation). |
+| `--title <text>` | spec add | Override the spec title (default: first markdown heading, else file name). |
+| `--out <file>` | sbom | Write the CycloneDX document to `<file>`. |
+| `--format <format>` | sbom | Output format (default: `cyclonedx`). |
+| `--ci` | spec check, sbom | Deterministic output; `spec check --ci` exits 2 when any spec changed or is missing (gate); `sbom --ci` omits the wall-clock timestamp. |
 | `--yes`, `-y` | all | Non-interactive: template defaults, never prompt; **required for `rm` outside a terminal**. |
 | `--json` | all | Machine-readable JSON on stdout; includes `schemaVersion`. |
 | `-h`, `--help` / `-v`, `--version` | — | Help / version. |
@@ -99,6 +111,40 @@ Every note carries `source` (who wrote it), `created_at`, its project, and —
 when recorded inside a registered repo — which repo it came from. Storage is
 the same `pman.db` SQLite file; search is SQLite FTS5, so recall works offline
 with zero dependencies.
+
+## Specs
+
+Specs are the "what did we agree to build" layer. Register the documents that
+describe your project; pman hashes their content so drift is detectable:
+
+```bash
+pman spec add docs/requirements.md docs/architecture.md
+pman spec ls                     # ok / changed / missing per spec
+pman spec check --ci             # CI gate: exit 2 if any spec drifted
+pman spec update 1               # re-baseline after an intentional edit
+```
+
+This pairs naturally with agent workflows: agents edit specs, humans review the
+diff, `spec check --ci` fails until someone consciously re-baselines with
+`spec update` (or re-runs `spec add`). The registry lives in `pman.db`; the
+documents stay where they are — nothing is copied.
+
+## Stack overview and SBOM
+
+`pman stack` answers "what is this project built with" straight from the
+manifests, aggregated across every repo of the project; `pman sbom` produces a
+standards-compliant CycloneDX 1.5 inventory from the lockfiles:
+
+```bash
+pman stack                       # per-repo manifests + project-level overview
+pman stack --json                # schemaVersion 1
+pman sbom --json                 # raw CycloneDX document on stdout
+pman sbom --out bom.cdx.json --ci  # deterministic file for pipelines
+```
+
+Both are read-only and best-effort: unknown manifests are skipped, never
+guessed. `sbom --ci` derives the serial number from the sorted component list
+and omits the timestamp, so identical inputs produce byte-identical output.
 
 ## The default template
 
@@ -135,7 +181,7 @@ Exit codes are API. They will not change in a major version.
 |---|---|
 | `0` | Success. |
 | `1` | Context miss — current directory is not registered. |
-| `2` | Error — bad usage, not a git repository, or invalid input. |
+| `2` | Error — bad usage, not a git repository, invalid input, or spec drift under `spec check --ci`. |
 | `3` | Internal — unexpected failure (please report a bug). |
 
 stdout carries results only; prompts and hints go to stderr. Prompts appear only

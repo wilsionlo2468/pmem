@@ -13,5 +13,24 @@ export { buildShowReport, formatShowText, type ShowJsonReport } from "./show.js"
 export { runUpdate, formatUpdateText, type UpdateOptions, type UpdateEntry, type UpdateResult } from "./update.js";
 export { canPrompt, confirm, input, chooseProject, PromptError } from "./prompt.js";
 export type { ProjectChoice } from "./prompt.js";
+export { resolveScope, ScopeError, type Scope } from "./scope.js";
+export {
+  runSpecAdd,
+  runSpecList,
+  runSpecCheck,
+  runSpecRemove,
+  runSpecUpdate,
+  SpecError,
+  formatSpecListText,
+  formatSpecCheckText,
+  type SpecEntry,
+  type SpecStatus,
+  type SpecAddEntry,
+  type SpecListResult,
+  type SpecCheckResult,
+} from "./specs.js";
+export type { SpecWithRepo } from "./db.js";
+export { runStack, StackError, formatStackText, type StackReport, type RepoStack, type ManifestInfo } from "./stack.js";
+export { runSbom, SbomError, formatSbomText, type SbomResult, type RawComponent } from "./sbom.js";
 export { EXIT_CODES } from "./exit-codes.js";
 export type { ExitCode } from "./exit-codes.js";

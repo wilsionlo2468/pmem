@@ -10,7 +10,7 @@ const { DatabaseSync: DatabaseSyncCtor } = nodeRequire("node:sqlite") as typeof 
 type DatabaseSync = import("node:sqlite").DatabaseSync;
 
 export const DB_FILENAME = "pman.db";
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export interface ProjectRow {
   id: number;
@@ -128,6 +128,22 @@ CREATE TRIGGER IF NOT EXISTS notes_au AFTER UPDATE ON notes BEGIN
 END;
 `;
 
+const MIGRATION_3 = `
+CREATE TABLE IF NOT EXISTS specs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL,
+  repo_id INTEGER NOT NULL,
+  path TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  hash TEXT NOT NULL,
+  bytes INTEGER NOT NULL,
+  registered_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(repo_id, path)
+);
+CREATE INDEX IF NOT EXISTS idx_specs_project ON specs(project_id);
+`;
+
 /** Open (and if needed create/migrate) the pman database. */
 export function openDb(path?: string): DatabaseSync {
   const dbPath = path ?? join(homeDir(), DB_FILENAME);
@@ -147,6 +163,9 @@ function migrate(db: DatabaseSync): void {
   }
   if (version < 2) {
     db.exec(MIGRATION_2);
+  }
+  if (version < 3) {
+    db.exec(MIGRATION_3);
   }
   if (version < SCHEMA_VERSION) {
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
@@ -240,6 +259,86 @@ export function deleteRepo(db: DatabaseSync, id: number): void {
 export function deleteProject(db: DatabaseSync, id: number): void {
   db.prepare("DELETE FROM repos WHERE project_id = ?").run(id);
   db.prepare("DELETE FROM projects WHERE id = ?").run(id);
+}
+
+export interface SpecRow {
+  id: number;
+  project_id: number;
+  repo_id: number;
+  /** Repo-root-relative path with forward slashes. */
+  path: string;
+  title: string;
+  hash: string;
+  bytes: number;
+  registered_at: string;
+  updated_at: string;
+}
+
+export interface SpecWithRepo extends SpecRow {
+  repo_name: string;
+  repo_path: string;
+  project_name: string;
+}
+
+export function upsertSpec(
+  db: DatabaseSync,
+  fields: {
+    projectId: number;
+    repoId: number;
+    path: string;
+    title: string;
+    hash: string;
+    bytes: number;
+  },
+): { row: SpecRow; created: boolean } {
+  const ts = nowIso();
+  const existing = db
+    .prepare("SELECT * FROM specs WHERE repo_id = ? AND path = ?")
+    .get(fields.repoId, fields.path) as SpecRow | undefined;
+  if (existing) {
+    db.prepare("UPDATE specs SET title = ?, hash = ?, bytes = ?, updated_at = ? WHERE id = ?").run(
+      fields.title,
+      fields.hash,
+      fields.bytes,
+      ts,
+      existing.id,
+    );
+    const row = db.prepare("SELECT * FROM specs WHERE id = ?").get(existing.id) as unknown as SpecRow;
+    return { row, created: false };
+  }
+  const result = db
+    .prepare(
+      "INSERT INTO specs (project_id, repo_id, path, title, hash, bytes, registered_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .run(fields.projectId, fields.repoId, fields.path, fields.title, fields.hash, fields.bytes, ts, ts);
+  const id = Number(result.lastInsertRowid);
+  const row = db.prepare("SELECT * FROM specs WHERE id = ?").get(id) as unknown as SpecRow;
+  return { row, created: true };
+}
+
+export function getSpecById(db: DatabaseSync, id: number): SpecWithRepo | undefined {
+  return db
+    .prepare(
+      `SELECT s.*, r.name AS repo_name, r.path AS repo_path, p.name AS project_name
+       FROM specs s JOIN repos r ON r.id = s.repo_id JOIN projects p ON p.id = s.project_id
+       WHERE s.id = ?`,
+    )
+    .get(id) as SpecWithRepo | undefined;
+}
+
+export function listSpecsByProject(db: DatabaseSync, projectId: number): SpecWithRepo[] {
+  return db
+    .prepare(
+      `SELECT s.*, r.name AS repo_name, r.path AS repo_path, p.name AS project_name
+       FROM specs s JOIN repos r ON r.id = s.repo_id JOIN projects p ON p.id = s.project_id
+       WHERE s.project_id = ? ORDER BY r.name, s.path`,
+    )
+    .all(projectId) as unknown as SpecWithRepo[];
+}
+
+export function deleteSpec(db: DatabaseSync, id: number): boolean {
+  const result = db.prepare("DELETE FROM specs WHERE id = ?").run(id);
+  return Number(result.changes) > 0;
 }
 
 export function insertNote(
