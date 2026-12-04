@@ -3,6 +3,15 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createRequire } from "node:module";
 
+// node:sqlite emits an ExperimentalWarning on every load; it is stderr noise
+// on every CLI call, so filter it before the module is first required.
+const originalEmitWarning = process.emitWarning;
+process.emitWarning = ((warning: string | Error, ...args: unknown[]) => {
+  const text = typeof warning === "string" ? warning : warning.message;
+  if (text.includes("SQLite is an experimental feature")) return;
+  (originalEmitWarning as (w: string | Error, ...a: unknown[]) => void)(warning, ...args);
+}) as typeof process.emitWarning;
+
 // node:sqlite is reached through createRequire because the bundler rewrites
 // the node:sqlite ESM specifier to bare "sqlite", which Node cannot resolve
 const nodeRequire = createRequire(import.meta.url);
