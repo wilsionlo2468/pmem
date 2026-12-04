@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, basename } from "node:path";
 import { createRequire } from "node:module";
 import type { DatabaseSync } from "node:sqlite";
 import { openDb, type RepoRow } from "./db.js";
@@ -27,10 +27,23 @@ function purlFor(type: string, name: string, version: string): string {
   return `pkg:${type}/${encoded}@${version}`;
 }
 
+function workspaceName(dir: string, key: string): string {
+  const pkgFile = join(dir, key, "package.json");
+  if (existsSync(pkgFile)) {
+    try {
+      const name = (JSON.parse(readFileSync(pkgFile, "utf8")) as { name?: string }).name;
+      if (name) return name;
+    } catch {
+      // fall through to the path basename
+    }
+  }
+  return basename(key);
+}
+
 function parseNpmLock(dir: string): LockfileResult | undefined {
   const file = join(dir, "package-lock.json");
   if (!existsSync(file)) return undefined;
-  let data: { packages?: Record<string, { version?: string }> };
+  let data: { packages?: Record<string, { name?: string; version?: string }> };
   try {
     data = JSON.parse(readFileSync(file, "utf8"));
   } catch {
@@ -39,7 +52,14 @@ function parseNpmLock(dir: string): LockfileResult | undefined {
   const components: RawComponent[] = [];
   for (const [key, entry] of Object.entries(data.packages ?? {})) {
     if (key === "" || entry.version === undefined) continue;
-    const name = key.split("node_modules/").pop()!;
+    let name: string;
+    if (key.startsWith("node_modules/")) {
+      name = key.split("node_modules/").pop()!;
+    } else {
+      // workspace entry, e.g. "packages/pman-cli": prefer the entry name,
+      // then the workspace package.json, then the path basename
+      name = entry.name ?? workspaceName(dir, key);
+    }
     if (name.length === 0) continue;
     components.push({ name, version: entry.version, purl: purlFor("npm", name, entry.version) });
   }

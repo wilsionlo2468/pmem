@@ -615,6 +615,30 @@ describe("pman sbom", () => {
     expect(file.components).toHaveLength(3);
   });
 
+  test("workspace entries in a lockfile use the package name, not the path", async () => {
+    const dir = await makeRepo("wsbom");
+    const wsLock = JSON.stringify({
+      name: "root",
+      lockfileVersion: 3,
+      packages: {
+        "": { name: "root", version: "0.0.0" },
+        "packages/inner": { name: "inner-pkg", version: "1.2.0" },
+        "packages/plain": { version: "2.0.0" },
+        "node_modules/react": { version: "18.2.0" },
+      },
+    });
+    await writeFile(join(dir, "package-lock.json"), wsLock, "utf8");
+    await pman(["init", "--yes"], dir);
+    const result = await pman(["sbom", "--json", "--ci"], dir);
+    expect(result.exitCode).toBe(0);
+    const bom = JSON.parse(result.stdout) as { components: { purl: string }[] };
+    const purls = bom.components.map((component) => component.purl);
+    expect(purls).toContain("pkg:npm/inner-pkg@1.2.0");
+    expect(purls).toContain("pkg:npm/plain@2.0.0");
+    expect(purls).not.toContain("pkg:npm/packages/inner@1.2.0");
+    expect(bom.components).toHaveLength(3);
+  });
+
   test("without scope it exits 2 with a scope hint", async () => {
     const dir = await makeRepo("nosbom");
     const result = await pman(["sbom"], dir);
