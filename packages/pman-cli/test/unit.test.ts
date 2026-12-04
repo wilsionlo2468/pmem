@@ -37,12 +37,24 @@ const gitInfo: GitInfo = {
 };
 
 describe("db", () => {
-  test("openDb migrates to schema version 1", () => {
+  test("openDb migrates to the current schema version", () => {
     const db = openTempDb();
     const row = db.prepare("PRAGMA user_version").get() as { user_version: number | bigint };
-    expect(Number(row.user_version)).toBe(1);
+    expect(Number(row.user_version)).toBe(2);
     const journal = db.prepare("PRAGMA journal_mode").get() as { journal_mode: string };
     expect(String(journal.journal_mode).toLowerCase()).toBe("wal");
+  });
+
+  test("migration v2 creates notes + fts with triggers", () => {
+    const db = openTempDb();
+    db.prepare("INSERT INTO projects (name, description, start_date, status, created_at, updated_at) VALUES ('p', '', '2026-01-01', 'active', 'x', 'x')").run();
+    const project = db.prepare("SELECT id FROM projects WHERE name = 'p'").get() as { id: number };
+    const note = db.prepare("INSERT INTO notes (project_id, repo_id, kind, text, tags, source, created_at) VALUES (?, NULL, 'decision', 'Use Hono', 'api', 'human', '2026-12-04T00:00:00Z') RETURNING id").get(project.id) as { id: number };
+    const hit = db.prepare("SELECT text FROM notes_fts WHERE notes_fts MATCH ?").get('"hono"*') as { text: string };
+    expect(hit.text).toBe("Use Hono");
+    db.prepare("DELETE FROM notes WHERE id = ?").run(note.id);
+    const after = db.prepare("SELECT COUNT(*) AS n FROM notes_fts").get() as { n: number | bigint };
+    expect(Number(after.n)).toBe(0);
   });
 
   test("projects and repos round-trip; repos are unique by path key", () => {

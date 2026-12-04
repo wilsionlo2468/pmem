@@ -10,12 +10,15 @@ import { inspectGitState } from "./git.js";
 import { runRm, RmError, type RmOutcome } from "./rm.js";
 import { buildShowReport, formatShowText } from "./show.js";
 import { runUpdate, formatUpdateText, type UpdateResult } from "./update.js";
+import { runNoteAdd, runNoteRemove, findNote, NoteError, formatNoteAdded, type NoteWithProject } from "./notes.js";
+import { runRecall, RecallError, formatRecallText } from "./recall.js";
+import { NOTE_KINDS, NOTE_SOURCES, type NoteKind, type NoteSource } from "./db.js";
 import { canPrompt, confirm } from "./prompt.js";
 import { EXIT_CODES, type ExitCode } from "./exit-codes.js";
 
 class CliError extends Error {}
 
-const COMMANDS = ["init", "ls", "status", "show", "update", "rm"] as const;
+const COMMANDS = ["init", "ls", "status", "show", "update", "rm", "note", "recall"] as const;
 type Command = (typeof COMMANDS)[number];
 
 interface Options {
@@ -25,9 +28,14 @@ interface Options {
   startDate?: string;
   description?: string;
   status?: string;
-  query?: string;
-  target?: string;
-  name?: string;
+  kind?: NoteKind;
+  tag?: string;
+  tags?: string;
+  since?: string;
+  limit?: number;
+  source?: NoteSource;
+  all: boolean;
+  positional: string[];
   yes: boolean;
   json: boolean;
   help: boolean;
@@ -58,17 +66,38 @@ Commands:
   rm <repo> | rm --project <name>
          Unregister a repo (by path or unique name) or delete a whole project
          with its repos. Requires confirmation, or --yes non-interactively.
+  note add <text> [--kind K] [--tags a,b] [--source S]
+         Record a project memory: decision (default), fact, event, or say.
+         Project is resolved from the current directory, or --project.
+  note rm <id>
+         Delete a note by id (confirmation / --yes like rm).
+  recall [query]
+         Full-text recall of notes (text + tags). Without a query: the most
+         recent notes. Scope: current project, or --project <name>, or --all
+         for cross-project recall.
+
+Note kinds: decision | fact | event | say
+Note sources: human | agent | cli
 
 Options:
   --root <dir>            Operate on <dir> instead of the current directory
   --project <name>        init: attach to project <name> (created from the
-                          template when missing); update/rm: scope to <name>
+                          template when missing); update/rm: scope to <name>;
+                          note/recall: explicit project scope
   --start-date <date>     init: project start date, YYYY-MM-DD
                           (template default: first commit date)
   --description <text>    init: project description (template default: empty)
   --status <text>         init: project status (template default: active)
+  --kind <kind>           note add: note kind (default: decision);
+                          recall: filter by kind
+  --tags <list>           note add: comma-separated tags
+  --tag <tag>             recall: filter by tag
+  --since <date>          recall: only notes created on/after ISO date-time
+  --limit <n>             recall: max notes (default: 20)
+  --source <source>       note add: human (default) | agent | cli
+  --all                   recall: search every project, not just the context
   --yes, -y               Non-interactive: accept template defaults, never
-                          prompt; required for rm outside a terminal
+                          prompt; required for rm/note rm outside a terminal
   --json                  Machine-readable JSON on stdout (includes schemaVersion)
   -h, --help              Show this help
   -v, --version           Show version
@@ -93,7 +122,7 @@ function getVersion(): string {
 }
 
 function parseArgs(argv: readonly string[]): Options {
-  const opts: Options = { yes: false, json: false, help: false, version: false };
+  const opts: Options = { all: false, positional: [], yes: false, json: false, help: false, version: false };
   let sawCommand = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
@@ -126,22 +155,8 @@ function parseArgs(argv: readonly string[]): Options {
         sawCommand = true;
         continue;
       }
-      if (opts.command === "ls") {
-        if (opts.query !== undefined) throw new CliError(`Unexpected argument: ${arg}`);
-        opts.query = arg;
-        continue;
-      }
-      if (opts.command === "rm") {
-        if (opts.target !== undefined) throw new CliError(`Unexpected argument: ${arg}`);
-        opts.target = arg;
-        continue;
-      }
-      if (opts.command === "show") {
-        if (opts.name !== undefined) throw new CliError(`Unexpected argument: ${arg}`);
-        opts.name = arg;
-        continue;
-      }
-      throw new CliError(`Unexpected argument: ${arg}`);
+      opts.positional.push(arg);
+      continue;
     }
     switch (arg) {
       case "--help":
@@ -155,6 +170,9 @@ function parseArgs(argv: readonly string[]): Options {
         break;
       case "--json":
         opts.json = true;
+        break;
+      case "--all":
+        opts.all = true;
         break;
       case "--root":
         opts.root = valueOf("--root");
@@ -171,11 +189,77 @@ function parseArgs(argv: readonly string[]): Options {
       case "--status":
         opts.status = valueOf("--status");
         break;
+      case "--kind": {
+        const kind = valueOf("--kind");
+        if (!(NOTE_KINDS as readonly string[]).includes(kind)) {
+          throw new CliError(`Unknown note kind: ${kind} (expected: ${NOTE_KINDS.join(", ")})`);
+        }
+        opts.kind = kind as NoteKind;
+        break;
+      }
+      case "--tag":
+        opts.tag = valueOf("--tag");
+        break;
+      case "--tags":
+        opts.tags = valueOf("--tags");
+        break;
+      case "--since":
+        opts.since = valueOf("--since");
+        break;
+      case "--limit": {
+        const parsed = Number.parseInt(valueOf("--limit"), 10);
+        if (Number.isNaN(parsed) || parsed < 1) throw new CliError("Invalid --limit (expected a positive integer)");
+        opts.limit = parsed;
+        break;
+      }
+      case "--source": {
+        const source = valueOf("--source");
+        if (!(NOTE_SOURCES as readonly string[]).includes(source)) {
+          throw new CliError(`Unknown note source: ${source} (expected: ${NOTE_SOURCES.join(", ")})`);
+        }
+        opts.source = source as NoteSource;
+        break;
+      }
       default:
         throw new CliError(`Unknown option: ${arg}`);
     }
   }
+  validatePositionals(opts);
   return opts;
+}
+
+function validatePositionals(opts: Options): void {
+  const pos = opts.positional;
+  switch (opts.command) {
+    case undefined:
+    case "init":
+    case "status":
+    case "update":
+      if (pos.length > 0) throw new CliError(`Unexpected argument: ${pos[0]}`);
+      break;
+    case "ls":
+      if (pos.length > 1) throw new CliError(`Unexpected argument: ${pos[1]}`);
+      break;
+    case "rm":
+      if (opts.project === undefined && pos.length !== 1) {
+        throw new CliError("Missing repo name/path (usage: pman rm <repo> | pman rm --project <name>)");
+      }
+      break;
+    case "show":
+      if (pos.length !== 1) throw new CliError("Missing project name (usage: pman show <name>)");
+      break;
+    case "note": {
+      const sub = pos[0];
+      if (sub !== "add" && sub !== "rm") {
+        throw new CliError(`Unknown note subcommand: ${sub ?? "(none)"} (expected: add, rm)`);
+      }
+      if (sub === "add" && pos.length < 2) throw new CliError("Missing note text (usage: pman note add <text>)");
+      if (sub === "rm" && pos.length !== 2) throw new CliError("Missing note id (usage: pman note rm <id>)");
+      break;
+    }
+    case "recall":
+      break;
+  }
 }
 
 function writeOut(text: string): void {
@@ -255,8 +339,8 @@ function writeInitOutcome(
   writeOut(`Path: ${outcome.repo.path}`);
 }
 
-async function removeFlow(db: DatabaseSync, opts: Options): Promise<RmOutcome | "cancelled"> {
-  const scope = opts.project !== undefined ? `project "${opts.project}" (all its repos)` : `repo "${opts.target}"`;
+async function removeFlow(db: DatabaseSync, opts: Options, target: string | undefined): Promise<RmOutcome | "cancelled"> {
+  const scope = opts.project !== undefined ? `project "${opts.project}" (all its repos)` : `repo "${target}"`;
   if (!opts.yes) {
     if (!canPrompt()) {
       throw new CliError(`Refusing to remove ${scope} without --yes (non-interactive session).`);
@@ -266,7 +350,7 @@ async function removeFlow(db: DatabaseSync, opts: Options): Promise<RmOutcome | 
       return "cancelled";
     }
   }
-  return runRm({ root: opts.root, project: opts.project, target: opts.target });
+  return runRm({ root: opts.root, project: opts.project, target });
 }
 
 function writeRmOutcome(outcome: RmOutcome, json: boolean): void {
@@ -280,6 +364,67 @@ function writeRmOutcome(outcome: RmOutcome, json: boolean): void {
     writeOut(`Removed repo: ${outcome.repo.name} (was in project ${outcome.repo.project})`);
     writeOut(`Path: ${outcome.repo.path}`);
   }
+}
+
+function toNoteJson(note: NoteWithProject): Record<string, unknown> {
+  return {
+    id: note.id,
+    kind: note.kind,
+    text: note.text,
+    tags: note.tags.split(",").filter((tag) => tag.length > 0),
+    source: note.source,
+    createdAt: note.created_at,
+    project: note.project_name,
+  };
+}
+
+async function noteFlow(db: DatabaseSync, opts: Options): Promise<ExitCode> {
+  const sub = opts.positional[0];
+  if (sub === "add") {
+    const note = runNoteAdd({
+      text: opts.positional.slice(1).join(" "),
+      kind: opts.kind,
+      tags: opts.tags,
+      source: opts.source,
+      project: opts.project,
+      root: opts.root,
+    });
+    if (opts.json) {
+      writeOut(JSON.stringify({ schemaVersion: 1, command: "note-add", note: toNoteJson(note) }, null, 2));
+    } else {
+      writeOut(formatNoteAdded(note));
+    }
+    return EXIT_CODES.ok;
+  }
+
+  // sub === "rm"
+  const id = Number.parseInt(opts.positional[1]!, 10);
+  const existing = findNote(id);
+  if (!existing) {
+    writeErr(`No note #${id}`);
+    return EXIT_CODES.error;
+  }
+  if (!opts.yes) {
+    if (!canPrompt()) {
+      throw new CliError(`Refusing to delete note #${id} without --yes (non-interactive session).`);
+    }
+    const proceed = await confirm(`Delete note #${id} [${existing.kind}] "${existing.text.slice(0, 60)}"?`, false);
+    if (!proceed) {
+      writeOut("Cancelled.");
+      return EXIT_CODES.ok;
+    }
+  }
+  const removed = runNoteRemove({ id });
+  if (!removed) {
+    writeErr(`No note #${id}`);
+    return EXIT_CODES.error;
+  }
+  if (opts.json) {
+    writeOut(JSON.stringify({ schemaVersion: 1, command: "note-rm", removed: toNoteJson(removed) }, null, 2));
+  } else {
+    writeOut(`Deleted note #${id}`);
+  }
+  return EXIT_CODES.ok;
 }
 
 async function main(): Promise<ExitCode> {
@@ -323,26 +468,28 @@ async function main(): Promise<ExitCode> {
   }
 
   if (opts.command === "ls") {
+    const query = opts.positional[0];
     if (opts.json) {
       const { reposByProject } = listAll(db);
       const repoCounts = new Map<number, number>();
       for (const [id, repos] of reposByProject) repoCounts.set(id, repos.length);
-      writeOut(JSON.stringify(buildLsReport(db, repoCounts, opts.query), null, 2));
+      writeOut(JSON.stringify(buildLsReport(db, repoCounts, query), null, 2));
     } else {
-      writeOut(formatLsText(db, opts.query));
+      writeOut(formatLsText(db, query));
       writeUnregisteredHint(db, writeErr);
     }
     return EXIT_CODES.ok;
   }
 
   if (opts.command === "show") {
-    if (opts.name === undefined) {
+    const name = opts.positional[0];
+    if (name === undefined) {
       writeErr("Missing project name (usage: pman show <name>)\n\nRun `pman --help` for usage.");
       return EXIT_CODES.error;
     }
-    const report = buildShowReport(db, opts.name);
+    const report = buildShowReport(db, name);
     if (!report) {
-      writeErr(`Unknown project: ${opts.name}`);
+      writeErr(`Unknown project: ${name}`);
       return EXIT_CODES.error;
     }
     writeOut(opts.json ? JSON.stringify(report, null, 2) : formatShowText(report));
@@ -360,9 +507,10 @@ async function main(): Promise<ExitCode> {
   }
 
   if (opts.command === "rm") {
+    const target = opts.project !== undefined ? undefined : opts.positional[0];
     let outcome: RmOutcome | "cancelled";
     try {
-      outcome = await removeFlow(db, opts);
+      outcome = await removeFlow(db, opts, target);
     } catch (error) {
       if (error instanceof RmError || error instanceof CliError) {
         writeErr(error.message);
@@ -375,6 +523,50 @@ async function main(): Promise<ExitCode> {
       return EXIT_CODES.ok;
     }
     writeRmOutcome(outcome, opts.json);
+    return EXIT_CODES.ok;
+  }
+
+  if (opts.command === "note") {
+    try {
+      return await noteFlow(db, opts);
+    } catch (error) {
+      if (error instanceof NoteError || error instanceof CliError) {
+        writeErr(error.message);
+        return EXIT_CODES.error;
+      }
+      throw error;
+    }
+  }
+
+  if (opts.command === "recall") {
+    const result = runRecall({
+      query: opts.positional.length > 0 ? opts.positional.join(" ") : undefined,
+      all: opts.all,
+      project: opts.project,
+      kind: opts.kind,
+      tag: opts.tag,
+      since: opts.since,
+      limit: opts.limit ?? 20,
+      root: opts.root,
+    });
+    if (opts.json) {
+      writeOut(
+        JSON.stringify(
+          {
+            schemaVersion: 1,
+            command: "recall",
+            query: result.query ?? null,
+            scope: { all: result.scope.all, project: result.scope.projectName ?? null },
+            notes: result.notes.map(toNoteJson),
+            summary: { count: result.notes.length },
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      writeOut(formatRecallText(result));
+    }
     return EXIT_CODES.ok;
   }
 
@@ -398,7 +590,7 @@ main().then(
     process.exitCode = code;
   },
   (error: unknown) => {
-    if (error instanceof InitError) {
+    if (error instanceof InitError || error instanceof NoteError || error instanceof RecallError) {
       writeErr(`pman: ${error.message}`);
       process.exitCode = EXIT_CODES.error;
       return;

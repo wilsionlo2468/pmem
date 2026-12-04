@@ -289,4 +289,123 @@ describe("pman cli", () => {
     expect((await pman(["bogus"])).exitCode).toBe(2);
     expect((await pman(["ls", "--bogus"])).exitCode).toBe(2);
   });
+
+  test("note add resolves the project from context; recall searches it", async () => {
+    const dir = await makeRepo("memo");
+    await pman(["init", "--yes"], dir);
+
+    const add = await pman(["note", "add", "Chose Hono over Express for routing", "--kind", "decision", "--tags", "API,Perf", "--source", "agent"], dir);
+    expect(add.exitCode).toBe(0);
+    expect(add.stdout).toContain("Note #1 recorded [decision] in project memo");
+
+    await pman(["note", "add", "Wrote the deployment spec", "--kind", "event"], dir);
+
+    const recall = await pman(["recall", "hono"], dir);
+    expect(recall.exitCode).toBe(0);
+    expect(recall.stdout).toContain("[decision]");
+    expect(recall.stdout).toContain("#api #perf");
+    expect(recall.stdout).toContain("(memo, agent)");
+  });
+
+  test("recall without query lists recent notes newest first; filters narrow results", async () => {
+    const dir = await makeRepo("notebook");
+    await pman(["init", "--yes"], dir);
+    await pman(["note", "add", "Decision one about caching", "--kind", "decision"], dir);
+    await pman(["note", "add", "An event about releases", "--kind", "event"], dir);
+
+    const recent = await pman(["recall"], dir);
+    expect(recent.exitCode).toBe(0);
+    expect(recent.stdout).toContain("2 note(s)");
+    expect(recent.stdout.indexOf("releases")).toBeLessThan(recent.stdout.indexOf("caching"));
+
+    const onlyDecisions = await pman(["recall", "--kind", "decision"], dir);
+    expect(onlyDecisions.stdout).toContain("caching");
+    expect(onlyDecisions.stdout).not.toContain("releases");
+
+    await pman(["note", "add", "Tagged note", "--tags", "deploy"], dir);
+    const tagged = await pman(["recall", "--tag", "deploy"], dir);
+    expect(tagged.stdout).toContain("Tagged note");
+    expect(tagged.stdout).toContain("1 note(s)");
+  });
+
+  test("recall --all crosses projects; unknown scope exits 2", async () => {
+    const a = await makeRepo("proj-a");
+    const b = await makeRepo("proj-b");
+    await pman(["init", "--yes"], a);
+    await pman(["init", "--yes"], b);
+    await pman(["note", "add", "Shared convention: always use pnpm", "--kind", "fact"], a);
+
+    const scoped = await pman(["recall", "pnpm"], b);
+    expect(scoped.stdout).toContain("0 note(s)");
+    const all = await pman(["recall", "pnpm", "--all"], b);
+    expect(all.exitCode).toBe(0);
+    expect(all.stdout).toContain("proj-a");
+
+    const unknown = await pman(["recall", "--project", "ghost"], b);
+    expect(unknown.exitCode).toBe(2);
+    expect(unknown.stderr).toContain("Unknown project");
+  });
+
+  test("note add without project context exits 2; explicit --project works", async () => {
+    const dir = await makeRepo("orphan");
+    const noContext = await pman(["note", "add", "some memory"], dir);
+    expect(noContext.exitCode).toBe(2);
+    expect(noContext.stderr).toContain("Cannot determine project");
+
+    await pman(["init", "--yes"], dir);
+    await mkdir(join(work, "elsewhere"), { recursive: true });
+    const explicit = await pman(["note", "add", "orphan memory", "--project", "orphan", "--root", dir], join(work, "elsewhere"));
+    expect(explicit.exitCode).toBe(0);
+    expect(explicit.stdout).toContain("project orphan");
+  });
+
+  test("note add rejects unknown kind; note rm respects --yes and missing ids", async () => {
+    const dir = await makeRepo("notery");
+    await pman(["init", "--yes"], dir);
+    const badKind = await pman(["note", "add", "x", "--kind", "gossip"], dir);
+    expect(badKind.exitCode).toBe(2);
+    expect(badKind.stderr).toContain("Unknown note kind");
+
+    await pman(["note", "add", "to be deleted", "--kind", "fact"], dir);
+    const refused = await pman(["note", "rm", "1"], dir);
+    expect(refused.exitCode).toBe(2);
+    expect(refused.stderr).toContain("Refusing to delete");
+
+    const removed = await pman(["note", "rm", "1", "--yes"], dir);
+    expect(removed.exitCode).toBe(0);
+    expect(removed.stdout).toContain("Deleted note #1");
+
+    const missing = await pman(["note", "rm", "1", "--yes"], dir);
+    expect(missing.exitCode).toBe(2);
+    expect(missing.stderr).toContain("No note #1");
+  });
+
+  test("recall --json carries schemaVersion, scope and notes", async () => {
+    const dir = await makeRepo("jsonnotes");
+    await pman(["init", "--yes"], dir);
+    await pman(["note", "add", "Structured memory", "--kind", "fact", "--tags", "meta"], dir);
+    const result = await pman(["recall", "--json"], dir);
+    expect(result.exitCode).toBe(0);
+    const report = JSON.parse(result.stdout) as {
+      schemaVersion: number;
+      command: string;
+      scope: { all: boolean; project: string | null };
+      notes: { id: number; kind: string; tags: string[]; source: string; project: string }[];
+      summary: { count: number };
+    };
+    expect(report.schemaVersion).toBe(1);
+    expect(report.command).toBe("recall");
+    expect(report.scope.all).toBe(false);
+    expect(report.scope.project).toBe("jsonnotes");
+    expect(report.notes).toHaveLength(1);
+    expect(report.notes[0]).toMatchObject({ kind: "fact", tags: ["meta"], source: "human", project: "jsonnotes" });
+    expect(report.summary.count).toBe(1);
+  });
+
+  test("unknown note subcommand exits 2", async () => {
+    const dir = await makeRepo("unused");
+    const result = await pman(["note", "poke"], dir);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("Unknown note subcommand");
+  });
 });

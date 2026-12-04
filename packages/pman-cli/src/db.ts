@@ -10,7 +10,7 @@ const { DatabaseSync: DatabaseSyncCtor } = nodeRequire("node:sqlite") as typeof 
 type DatabaseSync = import("node:sqlite").DatabaseSync;
 
 export const DB_FILENAME = "pman.db";
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export interface ProjectRow {
   id: number;
@@ -37,6 +37,26 @@ export interface RepoWithProject extends RepoRow {
   project_status: string;
   project_start_date: string;
   project_description: string;
+}
+
+export const NOTE_KINDS = ["decision", "fact", "event", "say"] as const;
+export type NoteKind = (typeof NOTE_KINDS)[number];
+export const NOTE_SOURCES = ["human", "agent", "cli"] as const;
+export type NoteSource = (typeof NOTE_SOURCES)[number];
+
+export interface NoteRow {
+  id: number;
+  project_id: number;
+  repo_id: number | null;
+  kind: NoteKind;
+  text: string;
+  tags: string;
+  source: NoteSource;
+  created_at: string;
+}
+
+export interface NoteWithProject extends NoteRow {
+  project_name: string;
 }
 
 /** Resolve the pman home directory: PMAN_HOME override, then platform default. */
@@ -82,6 +102,32 @@ CREATE TABLE IF NOT EXISTS repos (
 );
 `;
 
+const MIGRATION_2 = `
+CREATE TABLE IF NOT EXISTS notes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL,
+  repo_id INTEGER,
+  kind TEXT NOT NULL,
+  text TEXT NOT NULL,
+  tags TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'human',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_notes_project ON notes(project_id);
+CREATE INDEX IF NOT EXISTS idx_notes_kind ON notes(kind);
+CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(text, tags, content='notes', content_rowid='id');
+CREATE TRIGGER IF NOT EXISTS notes_ai AFTER INSERT ON notes BEGIN
+  INSERT INTO notes_fts(rowid, text, tags) VALUES (new.id, new.text, new.tags);
+END;
+CREATE TRIGGER IF NOT EXISTS notes_ad AFTER DELETE ON notes BEGIN
+  INSERT INTO notes_fts(notes_fts, rowid, text, tags) VALUES ('delete', old.id, old.text, old.tags);
+END;
+CREATE TRIGGER IF NOT EXISTS notes_au AFTER UPDATE ON notes BEGIN
+  INSERT INTO notes_fts(notes_fts, rowid, text, tags) VALUES ('delete', old.id, old.text, old.tags);
+  INSERT INTO notes_fts(rowid, text, tags) VALUES (new.id, new.text, new.tags);
+END;
+`;
+
 /** Open (and if needed create/migrate) the pman database. */
 export function openDb(path?: string): DatabaseSync {
   const dbPath = path ?? join(homeDir(), DB_FILENAME);
@@ -98,6 +144,11 @@ function migrate(db: DatabaseSync): void {
   const version = Number(row.user_version);
   if (version < 1) {
     db.exec(MIGRATION_1);
+  }
+  if (version < 2) {
+    db.exec(MIGRATION_2);
+  }
+  if (version < SCHEMA_VERSION) {
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
   }
 }
@@ -189,4 +240,95 @@ export function deleteRepo(db: DatabaseSync, id: number): void {
 export function deleteProject(db: DatabaseSync, id: number): void {
   db.prepare("DELETE FROM repos WHERE project_id = ?").run(id);
   db.prepare("DELETE FROM projects WHERE id = ?").run(id);
+}
+
+export function insertNote(
+  db: DatabaseSync,
+  fields: {
+    projectId: number;
+    repoId: number | null;
+    kind: NoteKind;
+    text: string;
+    tags: string;
+    source: NoteSource;
+  },
+): NoteRow {
+  const ts = new Date().toISOString();
+  const result = db.prepare(
+    "INSERT INTO notes (project_id, repo_id, kind, text, tags, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  ).run(fields.projectId, fields.repoId, fields.kind, fields.text, fields.tags, fields.source, ts);
+  const id = Number(result.lastInsertRowid);
+  return db.prepare("SELECT * FROM notes WHERE id = ?").get(id) as unknown as NoteRow;
+}
+
+export function getNoteById(db: DatabaseSync, id: number): NoteWithProject | undefined {
+  return db
+    .prepare(
+      `SELECT n.*, p.name AS project_name FROM notes n JOIN projects p ON p.id = n.project_id WHERE n.id = ?`,
+    )
+    .get(id) as NoteWithProject | undefined;
+}
+
+export function deleteNote(db: DatabaseSync, id: number): boolean {
+  const result = db.prepare("DELETE FROM notes WHERE id = ?").run(id);
+  return Number(result.changes) > 0;
+}
+
+export function countNotesByProject(db: DatabaseSync, projectId: number): number {
+  const row = db.prepare("SELECT COUNT(*) AS n FROM notes WHERE project_id = ?").get(projectId) as { n: number | bigint };
+  return Number(row.n);
+}
+
+export interface NoteFilter {
+  projectId?: number;
+  kind?: NoteKind;
+  tag?: string;
+  since?: string;
+  limit: number;
+}
+
+function noteFilterSql(filter: NoteFilter): { clauses: string[]; params: (string | number)[] } {
+  const clauses: string[] = [];
+  const params: (string | number)[] = [];
+  if (filter.projectId !== undefined) {
+    clauses.push("n.project_id = ?");
+    params.push(filter.projectId);
+  }
+  if (filter.kind !== undefined) {
+    clauses.push("n.kind = ?");
+    params.push(filter.kind);
+  }
+  if (filter.tag !== undefined) {
+    clauses.push("(',' || n.tags || ',') LIKE ?");
+    params.push(`%,${filter.tag},%`);
+  }
+  if (filter.since !== undefined) {
+    clauses.push("n.created_at >= ?");
+    params.push(filter.since);
+  }
+  return { clauses, params };
+}
+
+/** Recent notes, newest first. */
+export function listNotes(db: DatabaseSync, filter: NoteFilter): NoteWithProject[] {
+  const { clauses, params } = noteFilterSql(filter);
+  const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+  const sql = `SELECT n.*, p.name AS project_name FROM notes n JOIN projects p ON p.id = n.project_id ${where} ORDER BY n.created_at DESC, n.id DESC LIMIT ?`;
+  return db.prepare(sql).all(...params, filter.limit) as unknown as NoteWithProject[];
+}
+
+/**
+ * Full-text search over notes (text + tags). `matchQuery` must be a valid
+ * FTS5 MATCH expression (see buildFtsQuery in recall.ts).
+ */
+export function searchNotes(db: DatabaseSync, matchQuery: string, filter: NoteFilter): NoteWithProject[] {
+  const { clauses, params } = noteFilterSql(filter);
+  const where = clauses.length > 0 ? `AND ${clauses.join(" AND ")}` : "";
+  const sql = `SELECT n.*, p.name AS project_name
+    FROM notes_fts f
+    JOIN notes n ON n.id = f.rowid
+    JOIN projects p ON p.id = n.project_id
+    WHERE notes_fts MATCH ? ${where}
+    ORDER BY n.created_at DESC, n.id DESC LIMIT ?`;
+  return db.prepare(sql).all(matchQuery, ...params, filter.limit) as unknown as NoteWithProject[];
 }

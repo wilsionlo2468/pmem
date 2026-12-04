@@ -57,6 +57,9 @@ pman init --project my-product \
 | `pman update` | Re-inspect registered repos and refresh url/branch/name from git. Scope with `--project <name>`. |
 | `pman rm <repo>` | Unregister a repo (by path or unique name; ambiguous names list their paths). Requires confirmation, or `--yes` non-interactively. |
 | `pman rm --project <name>` | Delete a whole project and unregister all its repos. Same confirmation rules. |
+| `pman note add <text>` | Record a project memory: `--kind decision` (default) / `fact` / `event` / `say`, `--tags a,b`, `--source human/agent/cli`. Project resolved from the current directory or `--project`. |
+| `pman note rm <id>` | Delete a note by id (confirmation / `--yes`). |
+| `pman recall [query]` | Full-text recall over notes (FTS5, text + tags). Without a query: most recent notes. Scope: current project, `--project <name>`, or `--all` for cross-project memory. Filters: `--kind`, `--tag`, `--since`, `--limit`. |
 
 ## Options
 
@@ -70,6 +73,32 @@ pman init --project my-product \
 | `--yes`, `-y` | all | Non-interactive: template defaults, never prompt; **required for `rm` outside a terminal**. |
 | `--json` | all | Machine-readable JSON on stdout; includes `schemaVersion`. |
 | `-h`, `--help` / `-v`, `--version` | — | Help / version. |
+
+## Project memory
+
+`pman` is not a session recorder. It stores **curated, structured, project-scoped
+memories** — the durable facts a human or agent wants to remember about a
+project, independent of any chat session:
+
+| Kind | Use it for |
+|---|---|
+| `decision` | Choices with a rationale: "Chose Hono over Express", "Migrations stay manual" |
+| `fact` | Conventions and constraints: "always use pnpm", "ports are assigned by infra" |
+| `event` | What happened: "shipped v0.9", "migrated dataset to v2 format" |
+| `say` | What someone (or some agent) said: commitments, warnings, requirements |
+
+```bash
+pman note add "Chose Hono over Express for routing" --kind decision --tags api,perf --source agent
+pman recall hono                      # FTS5 search in the current project
+pman recall "always use" --all        # cross-project memory
+pman recall --kind decision --since 2026-12-01
+pman recall --json                    # for tools and agents
+```
+
+Every note carries `source` (who wrote it), `created_at`, its project, and —
+when recorded inside a registered repo — which repo it came from. Storage is
+the same `pman.db` SQLite file; search is SQLite FTS5, so recall works offline
+with zero dependencies.
 
 ## The default template
 
