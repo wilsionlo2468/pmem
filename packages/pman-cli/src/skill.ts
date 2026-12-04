@@ -6,17 +6,22 @@ import { runBrief, formatBriefText } from "./brief.js";
 
 export class SkillError extends Error {}
 
-export const SKILL_TARGETS = ["claude", "agents", "generic"] as const;
+export const SKILL_TARGETS = ["claude", "agents", "copilot", "opencode", "generic"] as const;
 export type SkillTarget = (typeof SKILL_TARGETS)[number];
+
+/** Targets whose doc is embedded between pman markers inside a shared file. */
+export const MARKED_TARGETS: readonly SkillTarget[] = ["agents", "opencode", "copilot"];
 
 function docPathFor(repoRoot: string, target: SkillTarget): string {
   if (target === "claude") return join(repoRoot, ".claude", "skills", "pman", "SKILL.md");
-  if (target === "agents") return join(repoRoot, "AGENTS.md");
-  return join(repoRoot, ".pman", "SKILL.md");
+  if (target === "copilot") return join(repoRoot, ".github", "copilot-instructions.md");
+  // agents and opencode share AGENTS.md: OpenCode loads AGENTS.md natively
+  if (target === "generic") return join(repoRoot, ".pman", "SKILL.md");
+  return join(repoRoot, "AGENTS.md");
 }
 
-const AGENTS_BEGIN = "<!-- pman:skill:begin -->";
-const AGENTS_END = "<!-- pman:skill:end -->";
+const SECTION_BEGIN = "<!-- pman:skill:begin -->";
+const SECTION_END = "<!-- pman:skill:end -->";
 
 function renderSkillDoc(projectName: string, briefText: string): string {
   return `---
@@ -75,28 +80,30 @@ export interface SkillInstallResult {
   doc: string;
 }
 
-function upsertAgentsSection(path: string, doc: string): boolean {
+function upsertMarkedSection(path: string, doc: string): boolean {
   const existing = existsSync(path) ? readFileSync(path, "utf8") : undefined;
   if (existing === undefined) {
-    writeFileSync(path, `# AGENTS.md\n\n${AGENTS_BEGIN}\n${doc}\n${AGENTS_END}\n`);
+    const header = path.endsWith("AGENTS.md") ? "# AGENTS.md\n\n" : "";
+    writeFileSync(path, `${header}${SECTION_BEGIN}\n${doc}\n${SECTION_END}\n`);
     return false;
   }
-  const beginIdx = existing.indexOf(AGENTS_BEGIN);
-  const endIdx = existing.indexOf(AGENTS_END);
+  const beginIdx = existing.indexOf(SECTION_BEGIN);
+  const endIdx = existing.indexOf(SECTION_END);
   if (beginIdx !== -1 && endIdx !== -1 && endIdx > beginIdx) {
-    const next = `${existing.slice(0, beginIdx)}${AGENTS_BEGIN}\n${doc}\n${existing.slice(endIdx)}`;
+    const next = `${existing.slice(0, beginIdx)}${SECTION_BEGIN}\n${doc}\n${existing.slice(endIdx)}`;
     writeFileSync(path, next);
     return true;
   }
   const trimmed = existing.replace(/\s*$/, "");
-  writeFileSync(path, `${trimmed}\n\n${AGENTS_BEGIN}\n${doc}\n${AGENTS_END}\n`);
+  writeFileSync(path, `${trimmed}\n\n${SECTION_BEGIN}\n${doc}\n${SECTION_END}\n`);
   return true;
 }
 
 /**
  * Render the agent skill document (instructions + brief snapshot) for the
  * context repo's project. Idempotent: identical state produces an identical
- * file. The "agents" target embeds the doc in AGENTS.md between markers.
+ * file. Shared files (AGENTS.md, copilot-instructions.md) embed the doc
+ * between pman markers so surrounding human content is preserved.
  */
 export function runSkillInstall(opts: SkillInstallOptions): SkillInstallResult {
   const target = opts.target ?? "claude";
@@ -114,8 +121,8 @@ export function runSkillInstall(opts: SkillInstallOptions): SkillInstallResult {
     return { target, path, wrote: false, updated: false, doc };
   }
   let updated: boolean;
-  if (target === "agents") {
-    updated = upsertAgentsSection(path, doc);
+  if (MARKED_TARGETS.includes(target)) {
+    updated = upsertMarkedSection(path, doc);
   } else {
     const existed = existsSync(path);
     mkdirSync(join(path, ".."), { recursive: true });

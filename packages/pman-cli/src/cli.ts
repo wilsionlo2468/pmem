@@ -25,7 +25,7 @@ import {
 } from "./specs.js";
 import { runStack, StackError, formatStackText } from "./stack.js";
 import { runBrief, BriefError, formatBriefText } from "./brief.js";
-import { runSkillInstall, SkillError, SKILL_TARGETS, type SkillTarget } from "./skill.js";
+import { runSkillInstall, SkillError, SKILL_TARGETS, MARKED_TARGETS, type SkillTarget } from "./skill.js";
 import { runSbom, SbomError, formatSbomText } from "./sbom.js";
 import { ScopeError } from "./scope.js";
 import { NOTE_KINDS, NOTE_SOURCES, getSpecById, type NoteKind, type NoteSource } from "./db.js";
@@ -128,12 +128,14 @@ Commands:
          (decisions first), and the agent write-back contract. Deterministic
          output; --json carries schemaVersion 1.
 
-  skill install [--target claude|agents|generic] [--print]
+  skill install [--target claude|agents|copilot|opencode|generic] [--print]
          Generate an agent skill document for this repo: session-start
          instructions, the write-back contract, and an embedded pman brief
          snapshot so agents work even without pman installed. Targets:
-         .claude/skills/pman/SKILL.md (default), AGENTS.md (section between
-         pman markers, idempotent), .pman/SKILL.md. --print writes nothing.
+         .claude/skills/pman/SKILL.md (claude, default), AGENTS.md (agents,
+         also loaded natively by OpenCode), .github/copilot-instructions.md
+         (copilot), .pman/SKILL.md (generic). Shared files embed the doc
+         between pman markers, idempotently. --print writes nothing.
 
 Note kinds: decision | fact | event | say
 Note sources: human | agent | cli
@@ -925,7 +927,9 @@ async function main(): Promise<ExitCode> {
         );
       } else {
         writeOut(`${result.updated ? "Updated" : "Wrote"} ${result.path}`);
-        if (result.target === "agents") writeErr("Embedded the pman section in AGENTS.md between pman markers.");
+        if (MARKED_TARGETS.includes(result.target)) {
+          writeErr("Embedded the pman section between pman markers (surrounding content preserved).");
+        }
       }
       return EXIT_CODES.ok;
     } catch (error) {

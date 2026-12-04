@@ -798,6 +798,39 @@ describe("pman skill install", () => {
     expect(after2).toContain("# skillagents - project brief");
   });
 
+  test("copilot and opencode targets write shared files with markers", async () => {
+    const dir = await makeSkillRepo("skillmulti");
+    await mkdir(join(dir, ".github"), { recursive: true });
+    await writeFile(
+      join(dir, ".github", "copilot-instructions.md"),
+      "# Copilot instructions\n\nReview with npm test.\n",
+      "utf8",
+    );
+
+    const copilot = await pman(["skill", "install", "--target", "copilot"], dir);
+    expect(copilot.exitCode).toBe(0);
+    expect(copilot.stdout).toContain(join(".github", "copilot-instructions.md"));
+    const copilotDoc = await readFile(join(dir, ".github", "copilot-instructions.md"), "utf8");
+    expect(copilotDoc).toContain("Review with npm test.");
+    expect(copilotDoc).toContain("<!-- pman:skill:begin -->");
+    expect(copilotDoc).toContain("# skillmulti - project brief");
+    expect(copilotDoc.indexOf("Review with npm test.")).toBeLessThan(copilotDoc.indexOf("<!-- pman:skill:begin -->"));
+
+    const opencode = await pman(["skill", "install", "--target", "opencode"], dir);
+    expect(opencode.exitCode).toBe(0);
+    expect(opencode.stdout).toContain("AGENTS.md");
+    const agentsDoc = await readFile(join(dir, "AGENTS.md"), "utf8");
+    expect(agentsDoc).toContain("<!-- pman:skill:begin -->");
+    expect(agentsDoc).toContain("# skillmulti - project brief");
+
+    // re-install replaces the section without duplicating or losing content
+    const again = await pman(["skill", "install", "--target", "copilot"], dir);
+    expect(again.stdout).toContain("Updated");
+    const copilotDoc2 = await readFile(join(dir, ".github", "copilot-instructions.md"), "utf8");
+    expect(copilotDoc2.match(/pman:skill:begin/g)).toHaveLength(1);
+    expect(copilotDoc2).toContain("Review with npm test.");
+  });
+
   test("generic target and scope/target errors", async () => {
     const dir = await makeSkillRepo("skillgeneric");
     const generic = await pman(["skill", "install", "--target", "generic"], dir);
