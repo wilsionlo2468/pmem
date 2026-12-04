@@ -1,0 +1,27 @@
+{
+  "name": "pmem",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "pmem monorepo: the deterministic layer of AI code review.",
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "lint:pkg": "npm run lint:pkg --workspaces --if-present",
+    "changeset": "changeset",
+    "version-packages": "changeset version",
+    "release": "changeset publish"
+  },
+  "devDependencies": {
+    "@changesets/cli": "^2.29.0",
+    "@types/node": "^22.10.0",
+    "typescript": "^5.9.0"
+  }
+}

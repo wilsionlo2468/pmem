@@ -1,0 +1,50 @@
+{
+  "name": "todo-ratchet",
+  "version": "0.0.1",
+  "description": "TODO baseline gate for CI: fail only on new TODOs, never on the existing ones.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "todo-ratchet": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "keywords": [
+    "todo",
+    "fixme",
+    "ratchet",
+    "baseline",
+    "ci",
+    "gate",
+    "code-review",
+    "ai-coding"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "pretest": "tsup",
+    "test": "vitest run",
+    "lint:pkg": "tsup && publint && attw --pack . --profile esm-only"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.0",
+    "@types/node": "^22.10.0",
+    "execa": "^9.5.0",
+    "publint": "^0.3.0",
+    "tsup": "^8.3.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2"
+  }
+}
