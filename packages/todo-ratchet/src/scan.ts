@@ -1,5 +1,5 @@
-import { readdir, readFile } from "node:fs/promises";
-import { join, relative, sep, resolve, isAbsolute } from "node:path";
+import { readdir, readFile, open } from "node:fs/promises";
+import { join, relative, sep, resolve, isAbsolute, extname } from "node:path";
 import { createHash } from "node:crypto";
 
 export const DEFAULT_TAGS: readonly string[] = ["TODO", "FIXME"];
@@ -12,6 +12,22 @@ export const DEFAULT_IGNORED_DIRS: readonly string[] = [
   "coverage",
   "out",
   ".cache",
+];
+
+/**
+ * File extensions skipped without being read. Documents and media formats with
+ * no meaningful TODO surface. Note: .svg is intentionally absent (it is text).
+ */
+export const BINARY_EXTENSIONS: readonly string[] = [
+  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".tif", ".tiff", ".icns", ".avif",
+  ".mp4", ".mov", ".avi", ".mkv", ".webm",
+  ".mp3", ".wav", ".flac", ".ogg", ".m4a",
+  ".zip", ".tar", ".gz", ".bz2", ".7z", ".rar",
+  ".exe", ".dll", ".so", ".dylib", ".bin", ".o", ".a", ".wasm",
+  ".pdf", ".woff", ".woff2", ".ttf", ".otf", ".eot",
+  ".docx", ".xlsx", ".pptx", ".sqlite", ".db", ".jar", ".class",
+  ".psd", ".ai", ".sketch", ".fig",
+  ".parquet", ".arrow", ".h5", ".hdf5", ".npy", ".npz", ".pt", ".onnx", ".pkl",
 ];
 
 export interface ScanItem {
@@ -41,6 +57,8 @@ export interface ScanOptions {
   tags?: readonly string[];
   /** Directory names to skip, case-insensitive (default: DEFAULT_IGNORED_DIRS). */
   ignoredDirs?: readonly string[];
+  /** File extensions to skip without reading (default: BINARY_EXTENSIONS). */
+  binaryExtensions?: readonly string[];
   /** Absolute paths to exclude from scanning (e.g. the baseline file itself). */
   excludeFiles?: readonly string[];
 }
@@ -82,6 +100,20 @@ async function collectFiles(dir: string, ignored: ReadonlySet<string>, files: st
   }
 }
 
+/** Cheap binary probe: NUL byte within the first 4 KiB. */
+async function looksBinary(path: string): Promise<boolean> {
+  const handle = await open(path, "r");
+  try {
+    const buffer = Buffer.alloc(4096);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    return buffer.subarray(0, bytesRead).includes(0);
+  } catch {
+    return true; // unreadable: skip, findings must stay reproducible
+  } finally {
+    await handle.close();
+  }
+}
+
 /** Scan a directory tree for tag occurrences. Deterministic: stable order, stable ids. */
 export async function scanDirectory(options: ScanOptions = {}): Promise<ScanResult> {
   const root = resolve(options.root ?? process.cwd());
@@ -95,6 +127,11 @@ export async function scanDirectory(options: ScanOptions = {}): Promise<ScanResu
     (options.ignoredDirs ?? DEFAULT_IGNORED_DIRS).map((dir) => dir.toLowerCase()),
   );
   const excluded = new Set((options.excludeFiles ?? []).map(normalizeAbsKey));
+  const binaryExt = new Set(
+    (options.binaryExtensions ?? BINARY_EXTENSIONS).map((ext) =>
+      ext.startsWith(".") ? ext.toLowerCase() : `.${ext.toLowerCase()}`,
+    ),
+  );
 
   const absoluteFiles: string[] = [];
   await collectFiles(root, ignored, absoluteFiles);
@@ -107,8 +144,10 @@ export async function scanDirectory(options: ScanOptions = {}): Promise<ScanResu
 
   for (const abs of absoluteFiles) {
     if (excluded.has(normalizeAbsKey(abs))) continue;
+    if (binaryExt.has(extname(abs).toLowerCase())) continue;
+    if (await looksBinary(abs)) continue;
     const content = await readFile(abs, "utf8");
-    if (content.includes("\u0000")) continue; // binary file
+    if (content.includes("\u0000")) continue; // NUL beyond the 4 KiB probe
     filesScanned++;
     const rel = toPosix(relative(root, abs));
     const lines = content.split(/\r\n|\r|\n/);

@@ -134,7 +134,7 @@ should look at it).
 ## What counts as a TODO
 
 - Tags are matched case-sensitively as whole words anywhere in a text file's line (default `TODO`, `FIXME`; extend via `--tags HACK,XXX`).
-- Skipped: hidden files/directories (dot-prefixed), the ignored directories `node_modules`, `.git`, `dist`, `build`, `coverage`, `out`, `.cache`, symlinks, and binary files (NUL-byte detection).
+- Skipped: hidden files/directories (dot-prefixed), the ignored directories `node_modules`, `.git`, `dist`, `build`, `coverage`, `out`, `.cache`, symlinks, and binary files (NUL-byte probe on the first 4 KiB, plus a fixed list of binary extensions such as `.png`, `.pdf`, `.zip`; `.svg` is text and still scanned).
 - The baseline file itself is excluded from scanning.
 - Identical `file + tag + text` occurrences within a file are reported once.
 

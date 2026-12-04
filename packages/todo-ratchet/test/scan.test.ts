@@ -61,6 +61,23 @@ describe("scanDirectory", () => {
     expect(result.filesScanned).toBe(1);
   });
 
+  test("skips binary extensions without reading the file", async () => {
+    // text content, but a binary extension: skipped by policy, not by content
+    await writeFile(join(root, "photo.jpg"), "TODO: inside an image extension\n");
+    await writeFile(join(root, "drawing.svg"), "TODO: svg is text, scanned\n");
+    const result = await scanDirectory({ root });
+    expect(result.items.map((item) => item.text)).toEqual(["svg is text, scanned"]);
+  });
+
+  test("scans files with a NUL byte beyond the 4 KiB probe window", async () => {
+    const filler = "x".repeat(8192);
+    await writeFile(join(root, "late-nul.txt"), `${filler}\u0000`);
+    await writeFile(join(root, "ok.txt"), "// TODO: after a huge prefix\n");
+    const result = await scanDirectory({ root });
+    expect(result.items.map((item) => item.text)).toEqual(["after a huge prefix"]);
+    expect(result.filesScanned).toBe(1);
+  });
+
   test("item id ignores line position: moving code keeps the identity", async () => {
     const before = await scanDirectory({ root: await writeTreeWithLine(1) });
     const after = await scanDirectory({ root: await writeTreeWithLine(20) });
