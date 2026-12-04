@@ -11,8 +11,8 @@ so humans (and AI agents) can spend their attention where it matters.
 
 | Package | Status | What it does |
 |---|---|---|
-| [todo-ratchet](packages/todo-ratchet/README.md) | v0.1 in development | TODO baseline gate: fail only on **new** TODOs, never on existing ones |
-| repo-lens | planned | `map` (2k-token repo fingerprint for AI agents) + `diff` (structural change lens) |
+| [repo-lens](packages/repo-lens/README.md) | v0.1 in development | Spec-code drift gate: fail only on new broken references between docs and code (`contracts`); roadmap: `map`, `diff` |
+| [todo-ratchet](packages/todo-ratchet/README.md) | parked | TODO baseline gate: fail only on **new** TODOs, never on existing ones (kept as the template reference; agent-first repos mostly leave stubs and spec drift instead of TODOs) |
 | git-sweeper | planned | Stale branch cleanup with a safe, modern UX |
 
 ## Design contract

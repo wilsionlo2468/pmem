@@ -1,0 +1,52 @@
+{
+  "name": "repo-lens",
+  "version": "0.0.1",
+  "description": "Spec-code drift gate for CI: fail only on new broken references between your docs and your code.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "repo-lens": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "keywords": [
+    "spec",
+    "drift",
+    "contracts",
+    "documentation",
+    "env",
+    "scripts",
+    "ci",
+    "gate",
+    "ai-coding",
+    "code-review"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "pretest": "tsup",
+    "test": "vitest run",
+    "lint:pkg": "tsup && publint && attw --pack . --profile esm-only"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.0",
+    "@types/node": "^22.10.0",
+    "execa": "^9.5.0",
+    "publint": "^0.3.0",
+    "tsup": "^8.3.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,431 @@
+{
+  "schemaVersion": 1,
+  "items": [
+    {
+      "id": "0373edf9258383c2cae7dd2e9f1eed5d105b477b",
+      "file": "test/cli.test.ts",
+      "tag": "FIXME",
+      "text": "fix me\\n\");"
+    },
+    {
+      "id": "0af0161a6a6888224883a9145b8e41bf2d1067a8",
+      "file": "test/cli.test.ts",
+      "tag": "TODO",
+      "text": "text still passes (baseline excluded from scan)\", async () => {"
+    },
+    {
+      "id": "106316e933077c75a62c96a1cef4ff432e8e3b48",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "real\\n\");"
+    },
+    {
+      "id": "14b51c81c6d105e6b2af17a97f2b95328952fddd",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "extract parser\\n// FIXME: handle null\\n\");"
+    },
+    {
+      "id": "1e53a3bc0baecee546ae045f80f7def98d9629f5",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "first\\n\");"
+    },
+    {
+      "id": "2177a8e7a923a33438fc962a1025f7611aa48831",
+      "file": "src/cli.ts",
+      "tag": "FIXME",
+      "text": ")"
+    },
+    {
+      "id": "24e4af6c0968b02cea68b746bb637c3d4b73730d",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "find me\\n\");"
+    },
+    {
+      "id": "28575183e2ae982065f6f7da3f6d36b93d0302cd",
+      "file": "README.md",
+      "tag": "TODO",
+      "text": "\", \"text\": \"extract parser\" }"
+    },
+    {
+      "id": "2d76cc1cf132cf3714503004adbb45d270ba1704",
+      "file": "src/cli.ts",
+      "tag": "TODO",
+      "text": ",FIXME)"
+    },
+    {
+      "id": "31896fcf70a004b91297aef2220436422b9d49f3",
+      "file": "test/cli.test.ts",
+      "tag": "TODO",
+      "text": "beyond baseline fails with exit 1 and lists it\", async () => {"
+    },
+    {
+      "id": "31c6913df300c1a69c43bec02d82badda3ccb218",
+      "file": "test/scan.test.ts",
+      "tag": "FIXME",
+      "text": "with file:line:column locations\", async () => {"
+    },
+    {
+      "id": "33b5d5be05075f5c6c38b81bd6767f496ff0ee80",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "from dependency\\n\");"
+    },
+    {
+      "id": "3d70f7227226b5d2b155601b19a450f702bc8e21",
+      "file": "src/scan.ts",
+      "tag": "TODO",
+      "text": "surface. Note: .svg is intentionally absent (it is text)."
+    },
+    {
+      "id": "40d6234a19e65be09c5fed7bd8c70ff4d199c327",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "original wording\\n\");"
+    },
+    {
+      "id": "467b8e224e0a7c62be1fd8f6b45fc0003ddf32ab",
+      "file": "README.md",
+      "tag": "TODO",
+      "text": ""
+    },
+    {
+      "id": "48bc4d16c5f8c5827d26087e2fa6627410a99801",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "third\\n\");"
+    },
+    {
+      "id": "490657f6140e2528730d860a6be8dd688fc40b22",
+      "file": "test/baseline.test.ts",
+      "tag": "TODO",
+      "text": "kept\\n\");"
+    },
+    {
+      "id": "4978a9119fff5445f6cfcb4847c6f537e52cf0e4",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "hidden file\\n\");"
+    },
+    {
+      "id": "4eab5eb14bc1c619cc8871a4bfb37fdf8a6bbe6b",
+      "file": "test/cli.test.ts",
+      "tag": "TODO",
+      "text": "two\\n\");"
+    },
+    {
+      "id": "5223f9b7a49a2ebea1b74edf72329d68ee6570d6",
+      "file": "README.md",
+      "tag": "TODO",
+      "text": "count go up?\" Use both if you like; only one of them can be wired to fail a build on day one."
+    },
+    {
+      "id": "522841687dc76223df0e2d2d5c35cadfd1aeb7d6",
+      "file": "test/baseline.test.ts",
+      "tag": "TODO",
+      "text": "fresh\\n\");"
+    },
+    {
+      "id": "548bad42523f6bbca1e675de334505443e010296",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "second\\n\");"
+    },
+    {
+      "id": "54bda05ea58ccb9d3d0b6d4d623a2850b0b9c247",
+      "file": "README.md",
+      "tag": "TODO",
+      "text": "appears"
+    },
+    {
+      "id": "63312550f015dfbb44d61843956dbcec78e6f6fd",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "match\\n// ATODO: no boundary\\n\");"
+    },
+    {
+      "id": "6795ddc3e477de62c334f655f2a9d4cecab53dc9",
+      "file": "README.md",
+      "tag": "TODO",
+      "text": "`, `FIXME`; extend via `--tags HACK,XXX`)."
+    },
+    {
+      "id": "7008ed9e17cc91bddd31f923ad613d39121dfe31",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "after a huge prefix\\n\");"
+    },
+    {
+      "id": "72fd840602a333d7f332a74f5e832da6c473b692",
+      "file": "src/cli.ts",
+      "tag": "TODO",
+      "text": "found in the tree."
+    },
+    {
+      "id": "770a4f170e3149c82bc3aa3f7bd5e53db86260c1",
+      "file": "README.md",
+      "tag": "TODO",
+      "text": "text"
+    },
+    {
+      "id": "79914d30f338a477770f99047ccdbba009edba78",
+      "file": "package.json",
+      "tag": "TODO",
+      "text": "baseline gate for CI: fail only on new TODOs, never on the existing ones.\","
+    },
+    {
+      "id": "7aa22653a80f02a0d1bfb482e487db7ee800919a",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "\",\"text\":\"stored here\"}]}\\n');"
+    },
+    {
+      "id": "7c880d740cd23a9e50fb65497d9ba7fd4751ac1a",
+      "file": "test/scan.test.ts",
+      "tag": "FIXME",
+      "text": "handle null\\n\");"
+    },
+    {
+      "id": "7d05f35856cfc5e4d97688d1d5e7c7636f15615b",
+      "file": "README.md",
+      "tag": "TODO",
+      "text": "baseline gate: fail only on **new** TODOs, never on the existing ones."
+    },
+    {
+      "id": "7e36747e0a97c053c07d7289d0d774619b21af12",
+      "file": "src/scan.ts",
+      "tag": "TODO",
+      "text": "\", \"FIXME\"];"
+    },
+    {
+      "id": "816266a3f202c58a266d50f4733d6ac36808d578",
+      "file": "test/cli.test.ts",
+      "tag": "TODO",
+      "text": "stable\\n\");"
+    },
+    {
+      "id": "851422e5a683b7403c5cb70a576b1905d5e38abe",
+      "file": "test/cli.test.ts",
+      "tag": "TODO",
+      "text": "find me\\n// FIXME: fix me\\n\");"
+    },
+    {
+      "id": "8565fb8abae41f3cceaf0ab31f625bc3a8b852fd",
+      "file": "test/cli.test.ts",
+      "tag": "TODO",
+      "text": "preview me\\n\");"
+    },
+    {
+      "id": "85f446b063a2942d70ef03ecd82a63ecaf0fbe97",
+      "file": "test/scan.test.ts",
+      "tag": "FIXME",
+      "text": "\", text: \"handle null\" });"
+    },
+    {
+      "id": "8625025117e5e739f12fbb93c6dec014e2a55c40",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "same\\n\");"
+    },
+    {
+      "id": "880632ee81db93efdd22b72765c194ed2536e6f6",
+      "file": "test/baseline.test.ts",
+      "tag": "TODO",
+      "text": "\", text: \"resolved elsewhere\" },"
+    },
+    {
+      "id": "894f6a2ed32970dd5d21fbc6496b443d31e74d21",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "and FIXME with file:line:column locations\", async () => {"
+    },
+    {
+      "id": "89bdc4c1bc0c1461f1e955607134e1e3e53d5f09",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "inside an image extension\\n\");"
+    },
+    {
+      "id": "8a8d995914eb84256e91f16f53b1e434664a99b2",
+      "file": "test/cli.test.ts",
+      "tag": "TODO",
+      "text": "something\\n\");"
+    },
+    {
+      "id": "8cc02caa768c176cc092c998bbfe47e33c3964d4",
+      "file": "README.md",
+      "tag": "TODO",
+      "text": "is added** beyond the baseline."
+    },
+    {
+      "id": "8f0609d4dd1d3a3e42460037f67da04fd2bfc631",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "relocate me\", \"\"].join(\"\\n\"));"
+    },
+    {
+      "id": "9664a954f03c23481587b48d2020f062503f46f7",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "reworded\\n\");"
+    },
+    {
+      "id": "9de8e51ae794c43fa7c173ff9422c275657a0a77",
+      "file": "README.md",
+      "tag": "TODO",
+      "text": "ratchet"
+    },
+    {
+      "id": "a39aeb59f77ff05178a93f612f21abbf0c2a2126",
+      "file": "src/scan.ts",
+      "tag": "FIXME",
+      "text": "\"];"
+    },
+    {
+      "id": "a727595f68478cce50f8a31d7a41aee1f5e588d5",
+      "file": "test/baseline.test.ts",
+      "tag": "TODO",
+      "text": "\","
+    },
+    {
+      "id": "a876f8bfaeaaebe32a3693ad8cf812d024b46237",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "\", \"same\"));"
+    },
+    {
+      "id": "ac163e833b98d783e2cb4dac8554c23ce6416865",
+      "file": "test/cli.test.ts",
+      "tag": "TODO",
+      "text": "fresh\\n\");"
+    },
+    {
+      "id": "ac343a8587f31f299e0682c099c19638d8656745",
+      "file": "README.md",
+      "tag": "FIXME",
+      "text": "`; extend via `--tags HACK,XXX`)."
+    },
+    {
+      "id": "aca0a08361969685ff425142bb74ce1d964531f4",
+      "file": "src/cli.ts",
+      "tag": "TODO",
+      "text": "baseline gate: fail only on new TODOs, never on existing ones."
+    },
+    {
+      "id": "b479f823c8c787485cdab653427710a639baf449",
+      "file": "test/cli.test.ts",
+      "tag": "TODO",
+      "text": "pre-existing\\n\");"
+    },
+    {
+      "id": "c23396cbe1faa952d54eea7fae7988b747142176",
+      "file": "README.md",
+      "tag": "FIXME",
+      "text": "`). |"
+    },
+    {
+      "id": "c76076eb0ff0aa34b41a3906f835bd4372335622",
+      "file": "src/scan.ts",
+      "tag": "TODO",
+      "text": "occurrence. */"
+    },
+    {
+      "id": "c8cbc136ffbdbe7007546847e9f845d024d0e3e0",
+      "file": "test/cli.test.ts",
+      "tag": "TODO",
+      "text": "introduced by this PR\\n\");"
+    },
+    {
+      "id": "c96cded0def3127d9221e8ffe4639124935ffdc5",
+      "file": "test/cli.test.ts",
+      "tag": "TODO",
+      "text": "\"); // precondition: the stored text really contains the word"
+    },
+    {
+      "id": "ca9dab5b4d06e1e2a749cc5bad1a1a5f1569f130",
+      "file": "README.md",
+      "tag": "TODO",
+      "text": ",FIXME`). |"
+    },
+    {
+      "id": "cd61427384be034786157bfe6a5eeede9284d2e5",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "hidden\\n\");"
+    },
+    {
+      "id": "d8010b63ad631a2028cab274fa3e6d3b996b7381",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "\", text: \"extract parser\" });"
+    },
+    {
+      "id": "e2dde05be6a32cbecefde5492c7bc765d628f9e0",
+      "file": "test/cli.test.ts",
+      "tag": "TODO",
+      "text": "one\\n\");"
+    },
+    {
+      "id": "e91aabb5ef180e66fcea8b946832290fdbf51645",
+      "file": "test/baseline.test.ts",
+      "tag": "TODO",
+      "text": "\", text: \"fresh\" });"
+    },
+    {
+      "id": "e92f2b6c884fccf510b878e4af22e6cd2db1bdb6",
+      "file": "src/scan.ts",
+      "tag": "TODO",
+      "text": "\". */"
+    },
+    {
+      "id": "ea563bb6abd817bcc169ed30f6ec528a1e9e560f",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "default\\n\");"
+    },
+    {
+      "id": "efa8d8e70f88b0a4c576dcbbaec087f479802831",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "same\\n// TODO: same\\n\");"
+    },
+    {
+      "id": "f2106e862693b1ec05394c43751c16aa7024fe33",
+      "file": "README.md",
+      "tag": "TODO",
+      "text": "found in the tree (informational, always exits 0). |"
+    },
+    {
+      "id": "f37db00e258e935f925a74980aeb1db9d335afde",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "svg is text, scanned\\n\");"
+    },
+    {
+      "id": "f42ad0335cebda3ddb7adabb0652bfcd456143eb",
+      "file": "README.md",
+      "tag": "TODO",
+      "text": "\", \"text\": \"handle timeout\" } ],"
+    },
+    {
+      "id": "f4fe1ff55b5329e07ea77bd5b1d4110ae8ade795",
+      "file": "test/baseline.test.ts",
+      "tag": "TODO",
+      "text": "same text\\n\");"
+    },
+    {
+      "id": "ff65dccf902727d1533ffbdb70441d1c01d3a428",
+      "file": "test/scan.test.ts",
+      "tag": "TODO",
+      "text": "visible\\n\");"
+    },
+    {
+      "id": "ffb1f6ce4059b466a0df3b048faf17c3a414659c",
+      "file": "test/cli.test.ts",
+      "tag": "TODO",
+      "text": "other tree\\n\");"
+    }
+  ]
+}
