@@ -24,6 +24,7 @@ import {
   type SpecWithRepo,
 } from "./specs.js";
 import { runStack, StackError, formatStackText } from "./stack.js";
+import { runBrief, BriefError, formatBriefText } from "./brief.js";
 import { runSbom, SbomError, formatSbomText } from "./sbom.js";
 import { ScopeError } from "./scope.js";
 import { NOTE_KINDS, NOTE_SOURCES, getSpecById, type NoteKind, type NoteSource } from "./db.js";
@@ -32,7 +33,7 @@ import { EXIT_CODES, type ExitCode } from "./exit-codes.js";
 
 class CliError extends Error {}
 
-const COMMANDS = ["init", "ls", "status", "show", "update", "rm", "note", "recall", "spec", "stack", "sbom"] as const;
+const COMMANDS = ["init", "ls", "status", "show", "update", "rm", "note", "recall", "spec", "stack", "sbom", "brief"] as const;
 type Command = (typeof COMMANDS)[number];
 
 interface Options {
@@ -118,6 +119,12 @@ Commands:
          raw CycloneDX document; --ci omits the wall-clock timestamp so the
          output is fully deterministic.
 
+  brief [--project P] [--limit N]
+         One-command session opener for humans and agents: project metadata,
+         repos, specs with drift status, stack overview, recent notes
+         (decisions first), and the agent write-back contract. Deterministic
+         output; --json carries schemaVersion 1.
+
 Note kinds: decision | fact | event | say
 Note sources: human | agent | cli
 
@@ -135,7 +142,8 @@ Options:
   --tags <list>           note add: comma-separated tags
   --tag <tag>             recall: filter by tag
   --since <date>          recall: only notes created on/after ISO date-time
-  --limit <n>             recall: max notes (default: 20)
+  --limit <n>             recall: max notes (default: 20);
+                          brief: max recent notes (default: 10)
   --source <source>       note add: human (default) | agent | cli
   --title <text>          spec add: override the spec title (default: first
                           markdown heading, else the file name)
@@ -341,6 +349,9 @@ function validatePositionals(opts: Options): void {
       if (pos.length > 0) throw new CliError(`Unexpected argument: ${pos[0]}`);
       break;
     case "sbom":
+      if (pos.length > 0) throw new CliError(`Unexpected argument: ${pos[0]}`);
+      break;
+    case "brief":
       if (pos.length > 0) throw new CliError(`Unexpected argument: ${pos[0]}`);
       break;
   }
@@ -854,6 +865,20 @@ async function main(): Promise<ExitCode> {
     }
   }
 
+  if (opts.command === "brief") {
+    try {
+      const report = runBrief({ project: opts.project, root: opts.root, limit: opts.limit });
+      writeOut(opts.json ? JSON.stringify(report, null, 2) : formatBriefText(report));
+      return EXIT_CODES.ok;
+    } catch (error) {
+      if (error instanceof BriefError || error instanceof ScopeError) {
+        writeErr(error.message);
+        return EXIT_CODES.error;
+      }
+      throw error;
+    }
+  }
+
   // command === "status"
   const ctx = resolveContext(db, opts.root);
   if (!ctx.repo) {
@@ -881,6 +906,7 @@ main().then(
       error instanceof SpecError ||
       error instanceof StackError ||
       error instanceof SbomError ||
+      error instanceof BriefError ||
       error instanceof ScopeError
     ) {
       writeErr(`pman: ${error.message}`);

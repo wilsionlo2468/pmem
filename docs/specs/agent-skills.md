@@ -1,6 +1,6 @@
 # Agent skills: sync project state into agent sessions
 
-Status: proposed
+Status: in progress - `pman brief` shipped (deterministic text/JSON session opener); skill-doc emission and MCP still open
 Owner: wilsonlo
 Introduced: 2026-12-04
 

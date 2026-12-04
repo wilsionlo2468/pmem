@@ -646,3 +646,91 @@ describe("pman sbom", () => {
     expect(result.stderr).toContain("Cannot determine scope");
   });
 });
+
+describe("pman brief", () => {
+  async function makeBriefRepo(name: string): Promise<string> {
+    const dir = await makeRepo(name);
+    await mkdir(join(dir, "docs", "specs"), { recursive: true });
+    await writeFile(join(dir, "docs", "specs", "main.md"), "# Main Spec\n\nThe one spec.\n", "utf8");
+    await writeFile(
+      join(dir, "package.json"),
+      JSON.stringify({ name, version: "0.1.0", dependencies: { react: "^18.0.0" } }),
+      "utf8",
+    );
+    await pman(["init", "--yes"], dir);
+    await pman(["spec", "add", "docs/specs/main.md"], dir);
+    await pman(["note", "add", "Chose SQLite over files", "--kind", "decision", "--tags", "storage", "--source", "human"], dir);
+    await pman(["note", "add", "Shipped v0.4", "--kind", "event", "--source", "agent"], dir);
+    return dir;
+  }
+
+  test("renders decisions first, spec drift status, stack and write-back contract", async () => {
+    const dir = await makeBriefRepo("briefrepo");
+    const first = await pman(["brief"], dir);
+    expect(first.exitCode).toBe(0);
+    const second = await pman(["brief"], dir);
+    expect(second.stdout).toBe(first.stdout);
+
+    const decisionIndex = first.stdout.indexOf("Chose SQLite over files");
+    const eventIndex = first.stdout.indexOf("Shipped v0.4");
+    expect(decisionIndex).toBeGreaterThan(-1);
+    expect(eventIndex).toBeGreaterThan(decisionIndex);
+    expect(first.stdout).toContain("# briefrepo - project brief");
+    expect(first.stdout).toContain("[ok] docs/specs/main.md");
+    expect(first.stdout).toContain("frameworks react");
+    expect(first.stdout).toContain("## Session write-back contract");
+    expect(first.stdout).toContain("--source agent");
+    expect(first.stdout).toContain("#storage (human)");
+  });
+
+  test("reports changed specs in the brief", async () => {
+    const dir = await makeBriefRepo("briefdrift");
+    await writeFile(join(dir, "docs", "specs", "main.md"), "# Main Spec v2\n", "utf8");
+    const result = await pman(["brief"], dir);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("[changed] docs/specs/main.md");
+    expect(result.stdout).toContain("1 changed, 0 missing");
+  });
+
+  test("--json is schemaVersion 1, deterministic, and respects --limit", async () => {
+    const dir = await makeBriefRepo("briefjson");
+    for (let i = 0; i < 3; i++) {
+      await pman(["note", "add", `Filler note ${i}`, "--kind", "say", "--source", "cli"], dir);
+    }
+    const result = await pman(["brief", "--json", "--limit", "3"], dir);
+    expect(result.exitCode).toBe(0);
+    const report = JSON.parse(result.stdout) as {
+      schemaVersion: number;
+      command: string;
+      project: { name: string; startDate: string };
+      repos: { name: string; missing: boolean }[];
+      specs: { total: number; ok: number; entries: { status: string }[] };
+      stack: { languages: string[]; frameworks: string[] };
+      notes: { id: number; kind: string }[];
+      writeBack: string[];
+    };
+    expect(report.schemaVersion).toBe(1);
+    expect(report.command).toBe("brief");
+    expect(report.project.name).toBe("briefjson");
+    expect(report.repos).toHaveLength(1);
+    expect(report.repos[0]!.missing).toBe(false);
+    expect(report.specs).toMatchObject({ total: 1, ok: 1 });
+    expect(report.stack.frameworks).toContain("react");
+    expect(report.notes).toHaveLength(3);
+    expect(report.notes[0]!.kind).toBe("decision");
+    expect(report.writeBack.length).toBeGreaterThan(0);
+
+    const again = await pman(["brief", "--json", "--limit", "3"], dir);
+    expect(again.stdout).toBe(result.stdout);
+  });
+
+  test("outside a registered repo exits 2; unknown --project exits 2", async () => {
+    const dir = await makeRepo("nobrief");
+    const result = await pman(["brief"], dir);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("Cannot determine scope");
+    const inRepo = await pman(["brief", "--project", "ghost"], dir);
+    expect(inRepo.exitCode).toBe(2);
+    expect(inRepo.stderr).toContain("Unknown project: ghost");
+  });
+});

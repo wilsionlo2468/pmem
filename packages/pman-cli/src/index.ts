@@ -32,5 +32,6 @@ export {
 export type { SpecWithRepo } from "./db.js";
 export { runStack, StackError, formatStackText, type StackReport, type RepoStack, type ManifestInfo } from "./stack.js";
 export { runSbom, SbomError, formatSbomText, type SbomResult, type RawComponent } from "./sbom.js";
+export { runBrief, BriefError, formatBriefText, type BriefReport, type BriefNoteLine, type BriefSpecLine, type BriefRepoLine } from "./brief.js";
 export { EXIT_CODES } from "./exit-codes.js";
 export type { ExitCode } from "./exit-codes.js";
