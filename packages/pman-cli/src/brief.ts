@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { openDb, getProjectById, listNotes, listSpecsByProject, type NoteKind, type NoteWithProject } from "./db.js";
+import { openDb, getProjectById, listNotes, listSpecsByProject, listTasksByProject, listRulesByProject, type NoteKind, type NoteWithProject } from "./db.js";
 import { computeSpecStatuses } from "./specs.js";
 import { runStack } from "./stack.js";
 import { ScopeError, resolveScope } from "./scope.js";
@@ -62,6 +62,14 @@ export interface BriefReport {
     frameworks: string[];
     packageManagers: string[];
   };
+  tasks: {
+    backlog: number;
+    todo: number;
+    doing: number;
+    done: number;
+    doingTitles: string[];
+  };
+  rules: { count: number };
   notes: BriefNoteLine[];
   writeBack: string[];
 }
@@ -113,6 +121,14 @@ export function runBrief(opts: BriefOptions): BriefReport {
 
   const stackSummary = runStack({ project: scope.projectName ?? undefined, root: opts.root }).summary;
 
+  const tasks = listTasksByProject(db, scope.projectId);
+  const countBy = (status: string) => tasks.filter((task) => task.status === status).length;
+  const doingTitles = tasks
+    .filter((task) => task.status === "doing")
+    .slice(0, 5)
+    .map((task) => `#${task.id} ${task.title}`);
+  const ruleCount = listRulesByProject(db, scope.projectId).length;
+
   const fetched = listNotes(db, { projectId: scope.projectId, limit: 200 });
   const sorted = [...fetched].sort((a, b) => {
     const kindDiff = KIND_PRIORITY[a.kind] - KIND_PRIORITY[b.kind];
@@ -139,6 +155,14 @@ export function runBrief(opts: BriefOptions): BriefReport {
       frameworks: stackSummary.frameworks,
       packageManagers: stackSummary.packageManagers,
     },
+    tasks: {
+      backlog: countBy("backlog"),
+      todo: countBy("todo"),
+      doing: countBy("doing"),
+      done: countBy("done"),
+      doingTitles,
+    },
+    rules: { count: ruleCount },
     notes,
     writeBack: WRITE_BACK_CONTRACT,
   };
@@ -196,6 +220,12 @@ export function formatBriefText(report: BriefReport): string {
   lines.push(
     `languages ${languages.length > 0 ? languages.join(", ") : "(none)"} | frameworks ${frameworks.length > 0 ? frameworks.join(", ") : "(none)"} | package managers ${packageManagers.length > 0 ? packageManagers.join(", ") : "(none)"}`,
   );
+
+  lines.push("");
+  lines.push(
+    `## Open work: tasks ${report.tasks.todo} todo, ${report.tasks.doing} doing, ${report.tasks.backlog} backlog (${report.tasks.done} done) | rules ${report.rules.count}`,
+  );
+  for (const title of report.tasks.doingTitles) lines.push(`  doing: ${title}`);
 
   lines.push("");
   if (report.notes.length === 0) {

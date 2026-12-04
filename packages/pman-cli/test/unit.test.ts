@@ -40,7 +40,7 @@ describe("db", () => {
   test("openDb migrates to the current schema version", () => {
     const db = openTempDb();
     const row = db.prepare("PRAGMA user_version").get() as { user_version: number | bigint };
-    expect(Number(row.user_version)).toBe(3);
+    expect(Number(row.user_version)).toBe(4);
     const journal = db.prepare("PRAGMA journal_mode").get() as { journal_mode: string };
     expect(String(journal.journal_mode).toLowerCase()).toBe("wal");
   });

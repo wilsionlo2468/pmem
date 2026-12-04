@@ -27,15 +27,25 @@ import { runStack, StackError, formatStackText } from "./stack.js";
 import { runBrief, BriefError, formatBriefText } from "./brief.js";
 import { runSkillInstall, SkillError, SKILL_TARGETS, MARKED_TARGETS, type SkillTarget } from "./skill.js";
 import { startUi, UiError } from "./ui.js";
+import {
+  runTodoAdd,
+  runTodoList,
+  runTodoMove,
+  runTodoRemove,
+  TodoError,
+  formatTodoListText,
+  formatBoardText,
+} from "./todos.js";
+import { runRuleAdd, runRuleList, runRuleRemove, runRulesExport, RuleError, formatRuleListText } from "./rules.js";
 import { runSbom, SbomError, formatSbomText } from "./sbom.js";
 import { ScopeError } from "./scope.js";
-import { NOTE_KINDS, NOTE_SOURCES, getSpecById, type NoteKind, type NoteSource } from "./db.js";
+import { NOTE_KINDS, NOTE_SOURCES, getSpecById, getTaskById, getRuleById, type NoteKind, type NoteSource } from "./db.js";
 import { canPrompt, confirm } from "./prompt.js";
 import { EXIT_CODES, type ExitCode } from "./exit-codes.js";
 
 class CliError extends Error {}
 
-const COMMANDS = ["init", "ls", "status", "show", "update", "rm", "note", "recall", "spec", "stack", "sbom", "brief", "skill", "ui"] as const;
+const COMMANDS = ["init", "ls", "status", "show", "update", "rm", "note", "recall", "spec", "stack", "sbom", "brief", "skill", "ui", "todo", "board", "rule", "rules"] as const;
 type Command = (typeof COMMANDS)[number];
 
 interface Options {
@@ -58,6 +68,8 @@ interface Options {
   print: boolean;
   port?: number;
   noOpen: boolean;
+  priority?: string;
+  assignee?: string;
   all: boolean;
   positional: string[];
   yes: boolean;
@@ -147,6 +159,27 @@ Commands:
          (schemaVersion 1). Default port 7800; --port 0 picks a free port;
          Ctrl+C stops the server.
 
+  todo add <title> [--status S] [--priority P] [--assignee A]
+         Create a task for the context project. Status: backlog | todo
+         (default) | doing | done. Priority: low | normal | high (default).
+  todo ls [query] [--status S|--status all]
+         List tasks (priority first). S filters one column; default: all.
+  todo mv <id> <status>
+         Move a task to another column.
+  todo done <id> / todo rm <id>
+         Complete a task / delete it (confirmation / --yes).
+  board [--project P | --all]
+         Text kanban: side-by-side backlog | todo | doing | done columns,
+         priority-sorted. --json gives columns with counts.
+  rule add <text> [--tags a,b]
+         Record a project rule (constraint every session must follow).
+  rule ls [query] / rule rm <id>
+         List / delete rules.
+  rules export [--target claude|agents|copilot|opencode|generic] [--print]
+         Render rules into agent instruction files with an idempotent marked
+         section: CLAUDE.md (claude), AGENTS.md (agents/opencode),
+         .github/copilot-instructions.md (copilot), .pman/rules.md (generic).
+
 Note kinds: decision | fact | event | say
 Note sources: human | agent | cli
 
@@ -171,8 +204,14 @@ Options:
                           markdown heading, else the file name)
   --out <file>            sbom: write the CycloneDX document to <file>
   --format <format>       sbom: output format (default: cyclonedx)
-  --target <target>       skill install: claude (default) | agents | generic
-  --print                 skill install: print the doc to stdout, write nothing
+  --target <target>       skill install / rules export: claude (default) |
+                          agents | copilot | opencode | generic
+  --status <status>       todo add: initial column (default todo);
+                          todo ls: filter one column or "all" (default all)
+  --priority <priority>   todo add: low | normal (default) | high
+  --assignee <name>       todo add: who owns the task
+  --print                 skill install / rules export: print to stdout,
+                          write nothing
   --port <n>              ui: server port (default 7800; 0 = pick a free port)
   --no-open               ui: do not open the browser automatically
   --ci                    spec check / sbom: deterministic output; spec check
@@ -297,6 +336,15 @@ function parseArgs(argv: readonly string[]): Options {
       case "--no-open":
         opts.noOpen = true;
         break;
+      case "--status":
+        opts.status = valueOf("--status");
+        break;
+      case "--priority":
+        opts.priority = valueOf("--priority");
+        break;
+      case "--assignee":
+        opts.assignee = valueOf("--assignee");
+        break;
       case "--root":
         opts.root = valueOf("--root");
         break;
@@ -413,6 +461,39 @@ function validatePositionals(opts: Options): void {
     case "ui":
       if (pos.length > 0) throw new CliError(`Unexpected argument: ${pos[0]}`);
       break;
+    case "todo": {
+      const sub = pos[0];
+      if (sub !== "add" && sub !== "ls" && sub !== "mv" && sub !== "done" && sub !== "rm") {
+        throw new CliError(`Unknown todo subcommand: ${sub ?? "(none)"} (expected: add, ls, mv, done, rm)`);
+      }
+      if (sub === "add" && pos.length < 2) throw new CliError("Missing task title (usage: pman todo add <title>)");
+      if (sub === "ls" && pos.length > 2) throw new CliError(`Unexpected argument: ${pos[2]}`);
+      if (sub === "mv" && pos.length !== 3) throw new CliError("Usage: pman todo mv <id> <status>");
+      if (sub === "done" && pos.length !== 2) throw new CliError("Missing task id (usage: pman todo done <id>)");
+      if (sub === "rm" && pos.length !== 2) throw new CliError("Missing task id (usage: pman todo rm <id>)");
+      break;
+    }
+    case "board":
+      if (pos.length > 0) throw new CliError(`Unexpected argument: ${pos[0]}`);
+      break;
+    case "rule": {
+      const sub = pos[0];
+      if (sub !== "add" && sub !== "ls" && sub !== "rm") {
+        throw new CliError(`Unknown rule subcommand: ${sub ?? "(none)"} (expected: add, ls, rm)`);
+      }
+      if (sub === "add" && pos.length < 2) throw new CliError("Missing rule text (usage: pman rule add <text>)");
+      if (sub === "ls" && pos.length > 2) throw new CliError(`Unexpected argument: ${pos[2]}`);
+      if (sub === "rm" && pos.length !== 2) throw new CliError("Missing rule id (usage: pman rule rm <id>)");
+      break;
+    }
+    case "rules": {
+      const sub = pos[0];
+      if (sub !== "export") {
+        throw new CliError(`Unknown rules subcommand: ${sub ?? "(none)"} (expected: export)`);
+      }
+      if (pos.length > 1) throw new CliError(`Unexpected argument: ${pos[1]}`);
+      break;
+    }
   }
 }
 
@@ -733,6 +814,178 @@ async function specFlow(db: DatabaseSync, opts: Options): Promise<ExitCode> {
   return EXIT_CODES.ok;
 }
 
+function taskToJson(task: TaskWithProjectJson): Record<string, unknown> {
+  return {
+    id: task.id,
+    title: task.title,
+    status: task.status,
+    priority: task.priority,
+    assignee: task.assignee,
+    links: task.links,
+    project: task.project_name,
+    createdAt: task.created_at,
+    updatedAt: task.updated_at,
+  };
+}
+
+type TaskWithProjectJson = import("./db.js").TaskWithProject;
+
+async function todoFlow(db: DatabaseSync, opts: Options): Promise<ExitCode> {
+  const sub = opts.positional[0];
+  if (sub === "add") {
+    const task = runTodoAdd({
+      title: opts.positional.slice(1).join(" "),
+      status: opts.status,
+      priority: opts.priority,
+      assignee: opts.assignee,
+      project: opts.project,
+      root: opts.root,
+    });
+    if (opts.json) {
+      writeOut(JSON.stringify({ schemaVersion: 1, command: "todo-add", task: taskToJson(task) }, null, 2));
+    } else {
+      writeOut(`Task #${task.id} created [${task.status}/${task.priority}] in project ${task.project_name}`);
+    }
+    return EXIT_CODES.ok;
+  }
+  if (sub === "ls") {
+    const result = runTodoList({
+      project: opts.project,
+      all: opts.all,
+      root: opts.root,
+      status: opts.status,
+      query: opts.positional[1],
+    });
+    if (opts.json) {
+      writeOut(
+        JSON.stringify(
+          {
+            schemaVersion: 1,
+            command: "todo-ls",
+            project: result.projectName,
+            status: result.status,
+            tasks: result.tasks.map(taskToJson),
+            summary: { count: result.tasks.length },
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      writeOut(formatTodoListText(result));
+    }
+    return EXIT_CODES.ok;
+  }
+  if (sub === "mv" || sub === "done") {
+    const id = Number.parseInt(opts.positional[1]!, 10);
+    const status = sub === "done" ? "done" : opts.positional[2]!;
+    const task = runTodoMove({ id, status });
+    if (opts.json) {
+      writeOut(JSON.stringify({ schemaVersion: 1, command: "todo-move", task: taskToJson(task) }, null, 2));
+    } else {
+      writeOut(`Task #${id} moved to ${task.status}`);
+    }
+    return EXIT_CODES.ok;
+  }
+
+  // sub === "rm"
+  const id = Number.parseInt(opts.positional[1]!, 10);
+  const existing = getTaskById(db, id);
+  if (!existing) {
+    writeErr(`No task #${id}`);
+    return EXIT_CODES.error;
+  }
+  if (!opts.yes) {
+    if (!canPrompt()) {
+      throw new CliError(`Refusing to delete task #${id} without --yes (non-interactive session).`);
+    }
+    const proceed = await confirm(`Delete task #${id} [${existing.status}] "${existing.title.slice(0, 60)}"?`, false);
+    if (!proceed) {
+      writeOut("Cancelled.");
+      return EXIT_CODES.ok;
+    }
+  }
+  const removed = runTodoRemove({ id });
+  if (!removed) {
+    writeErr(`No task #${id}`);
+    return EXIT_CODES.error;
+  }
+  if (opts.json) {
+    writeOut(JSON.stringify({ schemaVersion: 1, command: "todo-rm", removed: taskToJson(removed) }, null, 2));
+  } else {
+    writeOut(`Deleted task #${id}`);
+  }
+  return EXIT_CODES.ok;
+}
+
+async function ruleFlow(db: DatabaseSync, opts: Options): Promise<ExitCode> {
+  const sub = opts.positional[0];
+  if (sub === "add") {
+    const rule = runRuleAdd({
+      text: opts.positional.slice(1).join(" "),
+      tags: opts.tags,
+      project: opts.project,
+      root: opts.root,
+    });
+    if (opts.json) {
+      writeOut(JSON.stringify({ schemaVersion: 1, command: "rule-add", rule: { id: rule.id, text: rule.text, tags: rule.tags.split(",").filter(Boolean), project: rule.project_name } }, null, 2));
+    } else {
+      writeOut(`Rule #${rule.id} recorded in project ${rule.project_name}`);
+    }
+    return EXIT_CODES.ok;
+  }
+  if (sub === "ls") {
+    const result = runRuleList({ project: opts.project, all: opts.all, root: opts.root, query: opts.positional[1] });
+    if (opts.json) {
+      writeOut(
+        JSON.stringify(
+          {
+            schemaVersion: 1,
+            command: "rule-ls",
+            project: result.projectName,
+            rules: result.rules.map((rule) => ({ id: rule.id, text: rule.text, tags: rule.tags.split(",").filter(Boolean), project: rule.project_name })),
+            summary: { count: result.rules.length },
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      writeOut(formatRuleListText(result));
+    }
+    return EXIT_CODES.ok;
+  }
+
+  // sub === "rm"
+  const id = Number.parseInt(opts.positional[1]!, 10);
+  const existing = getRuleById(db, id);
+  if (!existing) {
+    writeErr(`No rule #${id}`);
+    return EXIT_CODES.error;
+  }
+  if (!opts.yes) {
+    if (!canPrompt()) {
+      throw new CliError(`Refusing to delete rule #${id} without --yes (non-interactive session).`);
+    }
+    const proceed = await confirm(`Delete rule #${id} "${existing.text.slice(0, 60)}"?`, false);
+    if (!proceed) {
+      writeOut("Cancelled.");
+      return EXIT_CODES.ok;
+    }
+  }
+  const removed = runRuleRemove({ id });
+  if (!removed) {
+    writeErr(`No rule #${id}`);
+    return EXIT_CODES.error;
+  }
+  if (opts.json) {
+    writeOut(JSON.stringify({ schemaVersion: 1, command: "rule-rm", removed: { id: removed.id, text: removed.text } }, null, 2));
+  } else {
+    writeOut(`Deleted rule #${id}`);
+  }
+  return EXIT_CODES.ok;
+}
+
 async function main(): Promise<ExitCode> {
   let opts: Options;
   try {
@@ -981,6 +1234,88 @@ async function main(): Promise<ExitCode> {
     }
   }
 
+  if (opts.command === "todo") {
+    try {
+      return await todoFlow(db, opts);
+    } catch (error) {
+      if (error instanceof TodoError || error instanceof CliError) {
+        writeErr(error.message);
+        return EXIT_CODES.error;
+      }
+      throw error;
+    }
+  }
+
+  if (opts.command === "board") {
+    try {
+      const result = runTodoList({ project: opts.project, all: opts.all, root: opts.root, status: "all" });
+      if (opts.json) {
+        const columns = (["backlog", "todo", "doing", "done"] as const).map((status) => {
+          const columnTasks = result.tasks.filter((task) => task.status === status);
+          return {
+            status,
+            count: columnTasks.length,
+            tasks: columnTasks.map(taskToJson),
+          };
+        });
+        writeOut(
+          JSON.stringify(
+            { schemaVersion: 1, command: "board", project: result.projectName, columns, summary: { total: result.tasks.length } },
+            null,
+            2,
+          ),
+        );
+      } else {
+        writeOut(formatBoardText(result.tasks, result.projectName));
+      }
+      return EXIT_CODES.ok;
+    } catch (error) {
+      if (error instanceof TodoError) {
+        writeErr(error.message);
+        return EXIT_CODES.error;
+      }
+      throw error;
+    }
+  }
+
+  if (opts.command === "rule") {
+    try {
+      return await ruleFlow(db, opts);
+    } catch (error) {
+      if (error instanceof RuleError || error instanceof CliError) {
+        writeErr(error.message);
+        return EXIT_CODES.error;
+      }
+      throw error;
+    }
+  }
+
+  if (opts.command === "rules") {
+    try {
+      const result = runRulesExport({ target: opts.target, root: opts.root, print: opts.print });
+      if (opts.print) {
+        writeOut(result.doc);
+      } else if (opts.json) {
+        writeOut(
+          JSON.stringify(
+            { schemaVersion: 1, command: "rules-export", target: result.target, path: result.path, wrote: result.wrote, updated: result.updated, count: result.count },
+            null,
+            2,
+          ),
+        );
+      } else {
+        writeOut(`${result.updated ? "Updated" : "Wrote"} ${result.path} (${result.count} rule(s))`);
+      }
+      return EXIT_CODES.ok;
+    } catch (error) {
+      if (error instanceof RuleError || error instanceof CliError) {
+        writeErr(error.message);
+        return EXIT_CODES.error;
+      }
+      throw error;
+    }
+  }
+
   // command === "status"
   const ctx = resolveContext(db, opts.root);
   if (!ctx.repo) {
@@ -1011,6 +1346,8 @@ main().then(
       error instanceof BriefError ||
       error instanceof SkillError ||
       error instanceof UiError ||
+      error instanceof TodoError ||
+      error instanceof RuleError ||
       error instanceof ScopeError
     ) {
       writeErr(`pman: ${error.message}`);

@@ -51,6 +51,14 @@ pman init --project my-product \
 |---|---|
 | `pman brief` | One-command session opener for humans and agents: project metadata, repos, specs with drift status, stack overview, recent notes (decisions first), and the agent write-back contract. Deterministic; `--json` carries schemaVersion 1. |
 | `pman skill install` | Generate an agent skill document for this repo: session-start instructions, the write-back contract, and an embedded `pman brief` snapshot (agents work without pman installed). Targets: `claude` → `.claude/skills/pman/SKILL.md` (default), `agents`/`opencode` → `AGENTS.md`, `copilot` → `.github/copilot-instructions.md`, `generic` → `.pman/SKILL.md`. Shared files embed the doc in an idempotent marked section. `--print` previews without writing. |
+| `pman todo add <title>` | Create a task (`--status backlog/todo/doing/done`, `--priority low/normal/high`, `--assignee`, `--links`). Project resolved from context or `--project`. |
+| `pman todo ls [query]` | List tasks, priority first; `--status` filters one column or `all` (default). |
+| `pman todo mv <id> <status>` / `todo done <id>` | Move a task between columns / complete it. |
+| `pman todo rm <id>` | Delete a task (confirmation / `--yes`). |
+| `pman board` | Text kanban: side-by-side `backlog \| todo \| doing \| done`, priority-sorted; `--json` gives columns with counts. |
+| `pman rule add <text>` | Record a project rule (constraint every session must follow); `--tags a,b`. |
+| `pman rule ls / rule rm <id>` | List / delete rules. |
+| `pman rules export` | Render rules into agent instruction files with an idempotent marked section: `CLAUDE.md` (claude), `AGENTS.md` (agents/opencode), `.github/copilot-instructions.md` (copilot), `.pman/rules.md` (generic). `--print` previews. |
 | `pman ui` | Read-only web dashboard (localhost): project sidebar, repos, specs with drift badges, stack overview, notes timeline with kind filters. `--port` (default 7800, `0` = free port), `--no-open` for headless. JSON API mirrors CLI reports. |
 | `pman` (no command) | Resolve the current directory: registered → status summary; unregistered → offer init (interactive) or hint (non-interactive, exit 1). Works from any subdirectory of a registered repo. |
 | `pman init` | Register the current repo and attach it to a project. `--project` selects/creates the target. |

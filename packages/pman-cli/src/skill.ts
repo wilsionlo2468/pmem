@@ -20,8 +20,39 @@ function docPathFor(repoRoot: string, target: SkillTarget): string {
   return join(repoRoot, "AGENTS.md");
 }
 
+export { docPathFor };
+
 const SECTION_BEGIN = "<!-- pman:skill:begin -->";
 const SECTION_END = "<!-- pman:skill:end -->";
+
+/**
+ * Embed `doc` between begin/end markers inside a shared file, replacing any
+ * existing marked section while preserving surrounding content. Returns true
+ * when an existing file/section was updated.
+ */
+export function upsertMarkedSection(
+  path: string,
+  doc: string,
+  begin: string = SECTION_BEGIN,
+  end: string = SECTION_END,
+  newFileHeader = "",
+): boolean {
+  const existing = existsSync(path) ? readFileSync(path, "utf8") : undefined;
+  if (existing === undefined) {
+    writeFileSync(path, `${newFileHeader}${begin}\n${doc}\n${end}\n`);
+    return false;
+  }
+  const beginIdx = existing.indexOf(begin);
+  const endIdx = existing.indexOf(end);
+  if (beginIdx !== -1 && endIdx !== -1 && endIdx > beginIdx) {
+    const next = `${existing.slice(0, beginIdx)}${begin}\n${doc}\n${existing.slice(endIdx)}`;
+    writeFileSync(path, next);
+    return true;
+  }
+  const trimmed = existing.replace(/\s*$/, "");
+  writeFileSync(path, `${trimmed}\n\n${begin}\n${doc}\n${end}\n`);
+  return true;
+}
 
 function renderSkillDoc(projectName: string, briefText: string): string {
   return `---
@@ -80,25 +111,6 @@ export interface SkillInstallResult {
   doc: string;
 }
 
-function upsertMarkedSection(path: string, doc: string): boolean {
-  const existing = existsSync(path) ? readFileSync(path, "utf8") : undefined;
-  if (existing === undefined) {
-    const header = path.endsWith("AGENTS.md") ? "# AGENTS.md\n\n" : "";
-    writeFileSync(path, `${header}${SECTION_BEGIN}\n${doc}\n${SECTION_END}\n`);
-    return false;
-  }
-  const beginIdx = existing.indexOf(SECTION_BEGIN);
-  const endIdx = existing.indexOf(SECTION_END);
-  if (beginIdx !== -1 && endIdx !== -1 && endIdx > beginIdx) {
-    const next = `${existing.slice(0, beginIdx)}${SECTION_BEGIN}\n${doc}\n${existing.slice(endIdx)}`;
-    writeFileSync(path, next);
-    return true;
-  }
-  const trimmed = existing.replace(/\s*$/, "");
-  writeFileSync(path, `${trimmed}\n\n${SECTION_BEGIN}\n${doc}\n${SECTION_END}\n`);
-  return true;
-}
-
 /**
  * Render the agent skill document (instructions + brief snapshot) for the
  * context repo's project. Idempotent: identical state produces an identical
@@ -122,7 +134,7 @@ export function runSkillInstall(opts: SkillInstallOptions): SkillInstallResult {
   }
   let updated: boolean;
   if (MARKED_TARGETS.includes(target)) {
-    updated = upsertMarkedSection(path, doc);
+    updated = upsertMarkedSection(path, doc, SECTION_BEGIN, SECTION_END, path.endsWith("AGENTS.md") ? "# AGENTS.md\n\n" : "");
   } else {
     const existed = existsSync(path);
     mkdirSync(join(path, ".."), { recursive: true });

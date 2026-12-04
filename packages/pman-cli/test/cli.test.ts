@@ -930,3 +930,145 @@ describe("pman ui", () => {
     expect(result.stderr).toContain("Invalid --port");
   });
 });
+
+describe("pman todo + board (v0.6)", () => {
+  async function makeTaskRepo(name: string): Promise<string> {
+    const dir = await makeRepo(name);
+    await pman(["init", "--yes"], dir);
+    return dir;
+  }
+
+  test("todo add/ls/mv/done lifecycle with priorities and json", async () => {
+    const dir = await makeTaskRepo("tasks");
+    const added = await pman(["todo", "add", "Ship v0.6", "--priority", "high", "--assignee", "wilson"], dir);
+    expect(added.exitCode).toBe(0);
+    expect(added.stdout).toContain("Task #1 created [todo/high]");
+    const second = JSON.parse((await pman(["todo", "add", "Write docs", "--json"], dir)).stdout) as {
+      schemaVersion: number;
+      task: { id: number; status: string };
+    };
+    expect(second.schemaVersion).toBe(1);
+    expect(second.task.status).toBe("todo");
+
+    const list = JSON.parse((await pman(["todo", "ls", "--json"], dir)).stdout) as {
+      tasks: { id: number; priority: string }[];
+      summary: { count: number };
+    };
+    expect(list.summary.count).toBe(2);
+    expect(list.tasks[0]!.id).toBe(1);
+
+    const moved = await pman(["todo", "mv", "1", "doing"], dir);
+    expect(moved.exitCode).toBe(0);
+    expect(moved.stdout).toContain("moved to doing");
+    const done = await pman(["todo", "done", "2"], dir);
+    expect(done.stdout).toContain("moved to done");
+
+    const doing = JSON.parse((await pman(["todo", "ls", "--status", "doing", "--json"], dir)).stdout) as {
+      tasks: { id: number }[];
+    };
+    expect(doing.tasks.map((task) => task.id)).toEqual([1]);
+  });
+
+  test("todo rm requires --yes non-interactively; bad status exits 2", async () => {
+    const dir = await makeTaskRepo("taskrm");
+    await pman(["todo", "add", "Temp task"], dir);
+    const refused = await pman(["todo", "rm", "1"], dir);
+    expect(refused.exitCode).toBe(2);
+    expect(refused.stderr).toContain("--yes");
+    const removed = JSON.parse((await pman(["todo", "rm", "1", "--yes", "--json"], dir)).stdout) as {
+      command: string;
+      removed: { id: number };
+    };
+    expect(removed.command).toBe("todo-rm");
+    expect(removed.removed.id).toBe(1);
+    const bad = await pman(["todo", "add", "x", "--status", "flopping"], dir);
+    expect(bad.exitCode).toBe(2);
+    expect(bad.stderr).toContain("Unknown task status: flopping");
+  });
+
+  test("board renders side-by-side columns and json columns", async () => {
+    const dir = await makeTaskRepo("boardrepo");
+    await pman(["todo", "add", "Plan release"], dir);
+    await pman(["todo", "add", "Code review", "--priority", "high"], dir);
+    await pman(["todo", "mv", "1", "doing"], dir);
+    const board = await pman(["board"], dir);
+    expect(board.exitCode).toBe(0);
+    expect(board.stdout).toContain("Board for project boardrepo");
+    expect(board.stdout).toContain("backlog (0)");
+    expect(board.stdout).toContain("todo (1)");
+    expect(board.stdout).toContain("doing (1)");
+    expect(board.stdout).toContain("#2 Code review [high]");
+    const json = JSON.parse((await pman(["board", "--json"], dir)).stdout) as {
+      schemaVersion: number;
+      columns: { status: string; count: number }[];
+      summary: { total: number };
+    };
+    expect(json.schemaVersion).toBe(1);
+    expect(json.columns.map((column) => column.status)).toEqual(["backlog", "todo", "doing", "done"]);
+    expect(json.summary.total).toBe(2);
+  });
+
+  test("brief surfaces open work and rules count", async () => {
+    const dir = await makeTaskRepo("briefwork");
+    await pman(["todo", "add", "In flight item", "--status", "doing"], dir);
+    const result = await pman(["brief"], dir);
+    expect(result.stdout).toContain("tasks 0 todo, 1 doing, 0 backlog");
+    expect(result.stdout).toContain("doing: #1 In flight item");
+    expect(result.stdout).toContain("rules 0");
+  });
+});
+
+describe("pman rule + rules export (v0.6)", () => {
+  async function makeRuleRepo(name: string): Promise<string> {
+    const dir = await makeRepo(name);
+    await pman(["init", "--yes"], dir);
+    return dir;
+  }
+
+  test("rule add/ls/rm lifecycle", async () => {
+    const dir = await makeRuleRepo("rulesrepo");
+    const added = await pman(["rule", "add", "Always use pnpm", "--tags", "tooling"], dir);
+    expect(added.exitCode).toBe(0);
+    expect(added.stdout).toContain("Rule #1 recorded in project rulesrepo");
+    const list = await pman(["rule", "ls"], dir);
+    expect(list.stdout).toContain("#1  Always use pnpm #tooling");
+    const refused = await pman(["rule", "rm", "1"], dir);
+    expect(refused.exitCode).toBe(2);
+    const removed = await pman(["rule", "rm", "1", "--yes", "--json"], dir);
+    expect(removed.exitCode).toBe(0);
+    const empty = await pman(["rule", "ls"], dir);
+    expect(empty.stdout).toContain("No rules for project rulesrepo");
+  });
+
+  test("rules export writes a marked section, idempotent, preserves content", async () => {
+    const dir = await makeRuleRepo("rulesexport");
+    await pman(["rule", "add", "Ports are assigned by infra"], dir);
+    await pman(["rule", "add", "No direct DB access from UI"], dir);
+    const first = await pman(["rules", "export", "--target", "claude"], dir);
+    expect(first.exitCode).toBe(0);
+    expect(first.stdout).toContain("CLAUDE.md (2 rule(s))");
+    const doc = await readFile(join(dir, "CLAUDE.md"), "utf8");
+    expect(doc).toContain("<!-- pman:rules:begin -->");
+    expect(doc).toContain("- Ports are assigned by infra");
+    expect(doc).toContain("- No direct DB access from UI");
+
+    const second = await pman(["rules", "export", "--target", "claude", "--json"], dir);
+    expect(second.exitCode).toBe(0);
+    const report = JSON.parse(second.stdout) as { schemaVersion: number; command: string; updated: boolean; count: number };
+    expect(report.command).toBe("rules-export");
+    expect(report.updated).toBe(true);
+    expect(report.count).toBe(2);
+    expect(await readFile(join(dir, "CLAUDE.md"), "utf8")).toBe(doc);
+
+    const printed = await pman(["rules", "export", "--print"], dir);
+    expect(printed.stdout).toContain("# pman project rules - rulesexport");
+    await expect(access(join(dir, "CLAUDE.md"))).resolves.toBeUndefined();
+  });
+
+  test("rules export outside a repo exits 2", async () => {
+    const dir = await makeRepo("norules");
+    const result = await pman(["rules", "export"], dir);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("must run inside a registered repo");
+  });
+});

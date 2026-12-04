@@ -19,7 +19,7 @@ const { DatabaseSync: DatabaseSyncCtor } = nodeRequire("node:sqlite") as typeof 
 type DatabaseSync = import("node:sqlite").DatabaseSync;
 
 export const DB_FILENAME = "pman.db";
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export interface ProjectRow {
   id: number;
@@ -153,6 +153,31 @@ CREATE TABLE IF NOT EXISTS specs (
 CREATE INDEX IF NOT EXISTS idx_specs_project ON specs(project_id);
 `;
 
+const MIGRATION_4 = `
+CREATE TABLE IF NOT EXISTS tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL,
+  repo_id INTEGER,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'todo',
+  priority TEXT NOT NULL DEFAULT 'normal',
+  assignee TEXT NOT NULL DEFAULT '',
+  links TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+CREATE TABLE IF NOT EXISTS rules (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  tags TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rules_project ON rules(project_id);
+`;
+
 /** Open (and if needed create/migrate) the pman database. */
 export function openDb(path?: string): DatabaseSync {
   const dbPath = path ?? join(homeDir(), DB_FILENAME);
@@ -175,6 +200,9 @@ function migrate(db: DatabaseSync): void {
   }
   if (version < 3) {
     db.exec(MIGRATION_3);
+  }
+  if (version < 4) {
+    db.exec(MIGRATION_4);
   }
   if (version < SCHEMA_VERSION) {
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
@@ -347,6 +375,123 @@ export function listSpecsByProject(db: DatabaseSync, projectId: number): SpecWit
 
 export function deleteSpec(db: DatabaseSync, id: number): boolean {
   const result = db.prepare("DELETE FROM specs WHERE id = ?").run(id);
+  return Number(result.changes) > 0;
+}
+
+export const TASK_STATUSES = ["backlog", "todo", "doing", "done"] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+export const TASK_PRIORITIES = ["low", "normal", "high"] as const;
+export type TaskPriority = (typeof TASK_PRIORITIES)[number];
+
+export interface TaskRow {
+  id: number;
+  project_id: number;
+  repo_id: number | null;
+  title: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  assignee: string;
+  links: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TaskWithProject extends TaskRow {
+  project_name: string;
+}
+
+export interface RuleRow {
+  id: number;
+  project_id: number;
+  text: string;
+  tags: string;
+  created_at: string;
+}
+
+export interface RuleWithProject extends RuleRow {
+  project_name: string;
+}
+
+export function insertTask(
+  db: DatabaseSync,
+  fields: {
+    projectId: number;
+    repoId: number | null;
+    title: string;
+    status: TaskStatus;
+    priority: TaskPriority;
+    assignee: string;
+    links: string;
+  },
+): TaskRow {
+  const ts = nowIso();
+  const result = db
+    .prepare(
+      "INSERT INTO tasks (project_id, repo_id, title, status, priority, assignee, links, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .run(fields.projectId, fields.repoId, fields.title, fields.status, fields.priority, fields.assignee, fields.links, ts, ts);
+  const id = Number(result.lastInsertRowid);
+  return db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as unknown as TaskRow;
+}
+
+export function getTaskById(db: DatabaseSync, id: number): TaskWithProject | undefined {
+  return db
+    .prepare("SELECT t.*, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ?")
+    .get(id) as TaskWithProject | undefined;
+}
+
+export function listTasksByProject(db: DatabaseSync, projectId: number): TaskWithProject[] {
+  return db
+    .prepare("SELECT t.*, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.project_id = ? ORDER BY t.id")
+    .all(projectId) as unknown as TaskWithProject[];
+}
+
+export function listAllTasks(db: DatabaseSync): TaskWithProject[] {
+  return db
+    .prepare("SELECT t.*, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id ORDER BY p.name, t.id")
+    .all() as unknown as TaskWithProject[];
+}
+
+export function updateTaskStatus(db: DatabaseSync, id: number, status: TaskStatus): void {
+  db.prepare("UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?").run(status, nowIso(), id);
+}
+
+export function deleteTask(db: DatabaseSync, id: number): boolean {
+  const result = db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
+  return Number(result.changes) > 0;
+}
+
+export function insertRule(
+  db: DatabaseSync,
+  fields: { projectId: number; text: string; tags: string },
+): RuleRow {
+  const result = db
+    .prepare("INSERT INTO rules (project_id, text, tags, created_at) VALUES (?, ?, ?, ?)")
+    .run(fields.projectId, fields.text, fields.tags, nowIso());
+  const id = Number(result.lastInsertRowid);
+  return db.prepare("SELECT * FROM rules WHERE id = ?").get(id) as unknown as RuleRow;
+}
+
+export function getRuleById(db: DatabaseSync, id: number): RuleWithProject | undefined {
+  return db
+    .prepare("SELECT r.*, p.name AS project_name FROM rules r JOIN projects p ON p.id = r.project_id WHERE r.id = ?")
+    .get(id) as RuleWithProject | undefined;
+}
+
+export function listRulesByProject(db: DatabaseSync, projectId: number): RuleWithProject[] {
+  return db
+    .prepare("SELECT r.*, p.name AS project_name FROM rules r JOIN projects p ON p.id = r.project_id WHERE r.project_id = ? ORDER BY r.id")
+    .all(projectId) as unknown as RuleWithProject[];
+}
+
+export function listAllRules(db: DatabaseSync): RuleWithProject[] {
+  return db
+    .prepare("SELECT r.*, p.name AS project_name FROM rules r JOIN projects p ON p.id = r.project_id ORDER BY p.name, r.id")
+    .all() as unknown as RuleWithProject[];
+}
+
+export function deleteRule(db: DatabaseSync, id: number): boolean {
+  const result = db.prepare("DELETE FROM rules WHERE id = ?").run(id);
   return Number(result.changes) > 0;
 }
 
