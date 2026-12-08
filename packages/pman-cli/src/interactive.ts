@@ -51,6 +51,8 @@ export function selectList<T>(opts: SelectOptions<T>): Promise<T | undefined> {
       done = true;
       process.stdin.removeListener("keypress", onKey);
       if (process.stdin.isTTY) process.stdin.setRawMode(false);
+      // release stdin so the process can actually exit when the caller is done
+      process.stdin.pause();
       process.stdout.write(SHOW_CURSOR);
       resolve(value);
     };
@@ -129,4 +131,36 @@ export function stripTemplateComments(text: string): string {
     .filter((line) => !line.trimStart().startsWith("#"))
     .join("\n")
     .trim();
+}
+
+export interface RawKey {
+  name?: string;
+  str?: string;
+  ctrl?: boolean;
+}
+
+/** Read exactly one keypress in raw mode; restores the terminal after. */
+export function readKey(): Promise<RawKey> {
+  return new Promise((resolve) => {
+    let done = false;
+    const onKey = (str: string | undefined, key: { name?: string; ctrl?: boolean } | undefined) => {
+      if (done) return;
+      done = true;
+      process.stdin.removeListener("keypress", onKey);
+      if (process.stdin.isTTY) process.stdin.setRawMode(false);
+      process.stdin.pause();
+      resolve({ name: key?.name, str, ctrl: key?.ctrl });
+    };
+    emitKeypressEvents(process.stdin);
+    if (process.stdin.isTTY) process.stdin.setRawMode(true);
+    process.stdin.resume();
+    process.stdin.on("keypress", onKey);
+  });
+}
+
+/** Print a prompt and wait for Enter (or any key) in raw mode. */
+export async function pressAnyKey(prompt = "Press any key to continue..."): Promise<void> {
+  process.stdout.write(`${DIM}${prompt}${RESET}`);
+  await readKey();
+  process.stdout.write("\n");
 }
