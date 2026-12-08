@@ -1,6 +1,6 @@
 {
   "name": "pman-cli",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "pman - project manager: a persistent registry of your projects and their repos (SQLite-backed, zero dependencies).",
   "type": "module",
   "license": "MIT",
