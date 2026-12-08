@@ -39,6 +39,7 @@ export function upsertMarkedSection(
 ): boolean {
   const existing = existsSync(path) ? readFileSync(path, "utf8") : undefined;
   if (existing === undefined) {
+    mkdirSync(join(path, ".."), { recursive: true });
     writeFileSync(path, `${newFileHeader}${begin}\n${doc}\n${end}\n`);
     return false;
   }

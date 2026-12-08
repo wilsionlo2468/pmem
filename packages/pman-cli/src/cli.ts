@@ -37,7 +37,7 @@ import {
   formatBoardText,
 } from "./todos.js";
 import { runRuleAdd, runRuleList, runRuleRemove, runRulesExport, RuleError, formatRuleListText } from "./rules.js";
-import { runSbom, SbomError, formatSbomText } from "./sbom.js";
+import { runSetup, SetupError, formatSetupText } from "./setup.js";
 import { ScopeError } from "./scope.js";
 import { NOTE_KINDS, NOTE_SOURCES, getSpecById, getTaskById, getRuleById, type NoteKind, type NoteSource } from "./db.js";
 import { canPrompt, confirm } from "./prompt.js";
@@ -45,7 +45,7 @@ import { EXIT_CODES, type ExitCode } from "./exit-codes.js";
 
 class CliError extends Error {}
 
-const COMMANDS = ["init", "ls", "status", "show", "update", "rm", "note", "recall", "spec", "stack", "sbom", "brief", "skill", "ui", "todo", "board", "rule", "rules"] as const;
+const COMMANDS = ["init", "ls", "status", "show", "update", "rm", "note", "recall", "spec", "stack", "brief", "skill", "ui", "todo", "board", "rule", "rules", "setup"] as const;
 type Command = (typeof COMMANDS)[number];
 
 interface Options {
@@ -62,8 +62,6 @@ interface Options {
   limit?: number;
   source?: NoteSource;
   title?: string;
-  out?: string;
-  format?: string;
   target?: SkillTarget;
   print: boolean;
   port?: number;
@@ -79,7 +77,7 @@ interface Options {
   version: boolean;
 }
 
-const USAGE = `pman - project manager: a persistent registry of your projects and their repos.
+const USAGE = `pman - project manager: project memory for humans and agents.
 
 Usage:
   pman [command] [options]
@@ -88,89 +86,16 @@ With no command, pman resolves the current directory: registered repos get a
 status summary; unregistered repos are offered registration (interactive
 sessions only).
 
-Commands:
-  init   Register the current repo and attach it to a project (creates the
-         project from the default template when it does not exist).
-  ls [query]
-         List projects with their repos; optional case-insensitive filter on
-         project/repo names. The current repo is marked.
-  status Show the project/repo context of the current directory, including
-         worktree state (changed files, ahead/behind, last commit).
-  show <name>
-         Full detail of one project: metadata and every registered repo.
-  update [options]
-         Re-inspect registered repos and refresh url/branch/name from git.
-  rm <repo> | rm --project <name>
-         Unregister a repo (by path or unique name) or delete a whole project
-         with its repos. Requires confirmation, or --yes non-interactively.
-  note add <text> [--kind K] [--tags a,b] [--source S]
-         Record a project memory: decision (default), fact, event, or say.
-         Project is resolved from the current directory, or --project.
-  note rm <id>
-         Delete a note by id (confirmation / --yes like rm).
-  recall [query]
-         Full-text recall of notes (text + tags). Without a query: the most
-         recent notes. Scope: current project, or --project <name>, or --all
-         for cross-project recall.
-  spec add <path> [...] [--title T]
-         Register (or re-baseline) spec documents. The file must live inside
-         a registered repo; content is hashed (sha256) as the baseline.
-  spec ls [query]
-         List registered specs with staleness status (ok / changed / missing);
-         optional case-insensitive filter on path/title/repo.
-  spec check [--ci]
-         Verify every spec in scope against its registered content hash.
-         With --ci: deterministic output and exit code 2 when any spec
-         changed or is missing (CI gate).
-  spec update <id>
-         Re-baseline one spec after an intentional edit.
-  spec rm <id>
-         Remove a spec registration (confirmation / --yes like rm).
-  stack [--project P | --all]
-         Tech stack overview from manifests (package.json, pyproject.toml,
-         go.mod, Cargo.toml) plus lockfile-derived package managers and
-         framework hints. Best-effort, read-only, never stored.
-  sbom [--format cyclonedx] [--out FILE] [--ci] [--project P | --all]
-         Generate a CycloneDX 1.5 SBOM from lockfiles (package-lock.json,
-         pnpm-lock.yaml, yarn.lock, go.sum, Cargo.lock, poetry.lock,
-         uv.lock). Components are deduplicated and sorted. --json prints the
-         raw CycloneDX document; --ci omits the wall-clock timestamp so the
-         output is fully deterministic.
+The workflow in one line: set up once with "setup", open every session with
+"brief", write back with "note / todo / spec update", and let "spec check --ci"
+guard against drift.
 
-  brief [--project P] [--limit N]
-         One-command session opener for humans and agents: project metadata,
-         repos, specs with drift status, stack overview, recent notes
-         (decisions first), and the agent write-back contract. Deterministic
-         output; --json carries schemaVersion 1.
-
-  skill install [--target claude|agents|copilot|opencode|generic] [--print]
-         Generate an agent skill document for this repo: session-start
-         instructions, the write-back contract, and an embedded pman brief
-         snapshot so agents work even without pman installed. Targets:
-         .claude/skills/pman/SKILL.md (claude, default), AGENTS.md (agents,
-         also loaded natively by OpenCode), .github/copilot-instructions.md
-         (copilot), .pman/SKILL.md (generic). Shared files embed the doc
-         between pman markers, idempotently. --print writes nothing.
-
-  ui [--port N] [--no-open]
-         Read-only web dashboard for all projects (localhost only): project
-         sidebar, repos, specs with drift badges, stack overview, notes
-         timeline with kind filters. JSON API endpoints mirror CLI reports
-         (schemaVersion 1). Default port 7800; --port 0 picks a free port;
-         Ctrl+C stops the server.
-
-  todo add <title> [--status S] [--priority P] [--assignee A]
-         Create a task for the context project. Status: backlog | todo
-         (default) | doing | done. Priority: low | normal | high (default).
-  todo ls [query] [--status S|--status all]
-         List tasks (priority first). S filters one column; default: all.
-  todo mv <id> <status>
-         Move a task to another column.
-  todo done <id> / todo rm <id>
-         Complete a task / delete it (confirmation / --yes).
-  board [--project P | --all]
-         Text kanban: side-by-side backlog | todo | doing | done columns,
-         priority-sorted. --json gives columns with counts.
+Set up once:
+  setup [--project P] [--target T] [--yes]
+         Make this repo agent-ready: register it (when missing), install
+         skill docs (claude + agents + copilot by default; --target limits),
+         and export rules (when any exist). Idempotent - safe to re-run.
+  init  Register the current repo and attach it to a project only.
   rule add <text> [--tags a,b]
          Record a project rule (constraint every session must follow).
   rule ls [query] / rule rm <id>
@@ -180,21 +105,94 @@ Commands:
          section: CLAUDE.md (claude), AGENTS.md (agents/opencode),
          .github/copilot-instructions.md (copilot), .pman/rules.md (generic).
 
+Session opener:
+  brief [--project P] [--limit N]
+         THE status surface: project metadata, repos, specs with drift
+         status, stack overview, open work (tasks + rules), recent notes
+         (decisions first), and the agent write-back contract. Deterministic
+         output; --json carries schemaVersion 1.
+  recall [query]
+         Full-text recall of notes (text + tags). Without a query: the most
+         recent notes. Scope: current project, or --project <name>, or --all
+         for cross-project recall.
+
+Write back (during a session):
+  note add <text> [--kind K] [--tags a,b] [--source S]
+         Record a project memory: decision (default), fact, event, or say.
+         Project is resolved from the current directory, or --project.
+  note rm <id>
+         Delete a note by id (confirmation / --yes like rm).
+  todo add <title> [--status S] [--priority P] [--assignee A]
+         Create a task for the context project. Status: backlog | todo
+         (default) | doing | done. Priority: low | normal | high (default).
+  todo ls [query] [--status S|--status all]
+         List tasks (priority first). S filters one column; default: all.
+  todo mv <id> <status>
+         Move a task to another column.
+  todo done <id> / todo rm <id>
+         Complete a task / delete it (confirmation / --yes).
+  spec add <path> [...] [--title T]
+         Register (or re-baseline) spec documents. The file must live inside
+         a registered repo; content is hashed (sha256) as the baseline.
+  spec update <id>
+         Re-baseline one spec after an intentional (human-reviewed) edit.
+  spec rm <id>
+         Remove a spec registration (confirmation / --yes like rm).
+
+Guardrails:
+  spec check [--ci]
+         Verify every spec in scope against its registered content hash.
+         With --ci: deterministic output and exit code 2 when any spec
+         changed or is missing (CI gate).
+  spec ls [query]
+         List registered specs with staleness status (ok / changed / missing).
+  board [--project P | --all]
+         Text kanban: side-by-side backlog | todo | doing | done columns,
+         priority-sorted. --json gives columns with counts.
+
+Visualize:
+  ui [--port N] [--no-open]
+         Read-only web dashboard for all projects (localhost only): project
+         sidebar, repos, specs with drift badges, stack overview, notes
+         timeline with kind filters. JSON API endpoints mirror CLI reports
+         (schemaVersion 1). Default port 7800; --port 0 picks a free port;
+         Ctrl+C stops the server.
+  stack [--project P | --all]
+         Tech stack overview from manifests (package.json, pyproject.toml,
+         go.mod, Cargo.toml) plus lockfile-derived package managers and
+         framework hints. Best-effort, read-only, never stored.
+
+Registry maintenance:
+  ls [query]
+         List projects with their repos; optional case-insensitive filter.
+  update [options]
+         Re-inspect registered repos and refresh url/branch/name from git.
+  rm <repo> | rm --project <name>
+         Unregister a repo (by path or unique name) or delete a whole project
+         with its repos. Requires confirmation, or --yes non-interactively.
+
+Deprecated:
+  show <name>
+         Superseded by: pman brief --project <name>. Will be removed before
+         1.0.
+
 Note kinds: decision | fact | event | say
 Note sources: human | agent | cli
 
 Options:
   --root <dir>            Operate on <dir> instead of the current directory
-  --project <name>        init: attach to project <name> (created from the
-                          template when missing); update/rm: scope to <name>;
-                          note/recall: explicit project scope
+  --project <name>        init/setup: attach to project <name> (created from
+                          the template when missing); update/rm: scope to
+                          <name>; note/recall/brief/board: project scope
   --start-date <date>     init: project start date, YYYY-MM-DD
                           (template default: first commit date)
   --description <text>    init: project description (template default: empty)
-  --status <text>         init: project status (template default: active)
+  --status <text>         init: project status (template default: active);
+                          todo add: initial column (default todo);
+                          todo ls: filter one column or "all" (default all)
   --kind <kind>           note add: note kind (default: decision);
                           recall: filter by kind
-  --tags <list>           note add: comma-separated tags
+  --tags <list>           note/rule add: comma-separated tags
   --tag <tag>             recall: filter by tag
   --since <date>          recall: only notes created on/after ISO date-time
   --limit <n>             recall: max notes (default: 20);
@@ -202,22 +200,17 @@ Options:
   --source <source>       note add: human (default) | agent | cli
   --title <text>          spec add: override the spec title (default: first
                           markdown heading, else the file name)
-  --out <file>            sbom: write the CycloneDX document to <file>
-  --format <format>       sbom: output format (default: cyclonedx)
-  --target <target>       skill install / rules export: claude (default) |
-                          agents | copilot | opencode | generic
-  --status <status>       todo add: initial column (default todo);
-                          todo ls: filter one column or "all" (default all)
+  --target <target>       skill install / rules export / setup: claude
+                          (default) | agents | copilot | opencode | generic
   --priority <priority>   todo add: low | normal (default) | high
   --assignee <name>       todo add: who owns the task
   --print                 skill install / rules export: print to stdout,
                           write nothing
   --port <n>              ui: server port (default 7800; 0 = pick a free port)
   --no-open               ui: do not open the browser automatically
-  --ci                    spec check / sbom: deterministic output; spec check
-                          exits 2 on drift
+  --ci                    spec check: deterministic output; exits 2 on drift
   --all                   recall: search every project, not just the context;
-                          stack/sbom/spec: scope to every project
+                          stack/board/spec: scope to every project
   --yes, -y               Non-interactive: accept template defaults, never
                           prompt; required for rm/note rm outside a terminal
   --json                  Machine-readable JSON on stdout (includes schemaVersion)
@@ -303,21 +296,10 @@ function parseArgs(argv: readonly string[]): Options {
       case "--title":
         opts.title = valueOf("--title");
         break;
-      case "--out":
-        opts.out = valueOf("--out");
-        break;
-      case "--format": {
-        const format = valueOf("--format");
-        if (format !== "cyclonedx") {
-          throw new CliError(`Unknown SBOM format: ${format} (expected: cyclonedx)`);
-        }
-        opts.format = format;
-        break;
-      }
       case "--target": {
         const target = valueOf("--target");
         if (!(SKILL_TARGETS as readonly string[]).includes(target)) {
-          throw new CliError(`Unknown skill target: ${target} (expected: ${SKILL_TARGETS.join(", ")})`);
+          throw new CliError(`Unknown agent target: ${target} (expected: ${SKILL_TARGETS.join(", ")})`);
         }
         opts.target = target as SkillTarget;
         break;
@@ -419,6 +401,9 @@ function validatePositionals(opts: Options): void {
     case "show":
       if (pos.length !== 1) throw new CliError("Missing project name (usage: pman show <name>)");
       break;
+    case "setup":
+      if (pos.length > 0) throw new CliError(`Unexpected argument: ${pos[0]}`);
+      break;
     case "note": {
       const sub = pos[0];
       if (sub !== "add" && sub !== "rm") {
@@ -442,9 +427,6 @@ function validatePositionals(opts: Options): void {
       break;
     }
     case "stack":
-      if (pos.length > 0) throw new CliError(`Unexpected argument: ${pos[0]}`);
-      break;
-    case "sbom":
       if (pos.length > 0) throw new CliError(`Unexpected argument: ${pos[0]}`);
       break;
     case "brief":
@@ -1046,6 +1028,7 @@ async function main(): Promise<ExitCode> {
       writeErr("Missing project name (usage: pman show <name>)\n\nRun `pman --help` for usage.");
       return EXIT_CODES.error;
     }
+    writeErr("Deprecation: `pman show` will be removed before 1.0; use `pman brief --project <name>`.");
     const report = buildShowReport(db, name);
     if (!report) {
       writeErr(`Unknown project: ${name}`);
@@ -1152,24 +1135,6 @@ async function main(): Promise<ExitCode> {
       return EXIT_CODES.ok;
     } catch (error) {
       if (error instanceof StackError || error instanceof ScopeError) {
-        writeErr(error.message);
-        return EXIT_CODES.error;
-      }
-      throw error;
-    }
-  }
-
-  if (opts.command === "sbom") {
-    try {
-      const result = runSbom({ project: opts.project, all: opts.all, root: opts.root, out: opts.out, ci: opts.ci });
-      if (opts.json) {
-        writeOut(JSON.stringify(result.bom, null, 2));
-      } else {
-        writeOut(formatSbomText(result));
-      }
-      return EXIT_CODES.ok;
-    } catch (error) {
-      if (error instanceof SbomError || error instanceof ScopeError) {
         writeErr(error.message);
         return EXIT_CODES.error;
       }
@@ -1316,6 +1281,30 @@ async function main(): Promise<ExitCode> {
     }
   }
 
+  if (opts.command === "setup") {
+    try {
+      const result = await runSetup({ project: opts.project, yes: opts.yes, root: opts.root, target: opts.target, skipSkill: false, skipRules: false });
+      if (opts.json) {
+        writeOut(
+          JSON.stringify(
+            { schemaVersion: 1, command: "setup", project: result.project, skills: result.skills, rules: result.rules },
+            null,
+            2,
+          ),
+        );
+      } else {
+        writeOut(formatSetupText(result));
+      }
+      return EXIT_CODES.ok;
+    } catch (error) {
+      if (error instanceof SetupError || error instanceof SkillError || error instanceof RuleError || error instanceof InitError || error instanceof CliError) {
+        writeErr(error.message);
+        return EXIT_CODES.error;
+      }
+      throw error;
+    }
+  }
+
   // command === "status"
   const ctx = resolveContext(db, opts.root);
   if (!ctx.repo) {
@@ -1342,7 +1331,6 @@ main().then(
       error instanceof RecallError ||
       error instanceof SpecError ||
       error instanceof StackError ||
-      error instanceof SbomError ||
       error instanceof BriefError ||
       error instanceof SkillError ||
       error instanceof UiError ||

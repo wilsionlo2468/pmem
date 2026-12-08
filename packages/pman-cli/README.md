@@ -1,14 +1,15 @@
 # pman (pman-cli)
 
-> Project manager: a persistent registry of your projects and their repos.
+> Project manager: project memory for humans and agents.
 
 `pman` keeps one SQLite database of every project you run and every repo it
-contains — names, descriptions, start dates, remote URLs, branches. One project
-can span many repos. No config files inside your repos, no cloud, no daemon:
-just `pman.db` in your home directory.
+contains — plus curated project state: specs (hash-gated), decisions and facts
+(notes), rules, and tasks. One project can span many repos. No config files
+inside your repos, no cloud, no daemon: just `pman.db` in your home directory.
 
-Built for people (and agents) who juggle multiple repos per product and want a
-single command to answer "where is everything and when did it start?".
+The workflow in one line: **set up once with `pman setup`, open every session
+with `pman brief`, write back with `note` / `todo` / `spec update`, and let
+`spec check --ci` guard against drift.**
 
 ## Install
 
@@ -23,76 +24,94 @@ Requires Node.js >= 22.5 (built-in `node:sqlite`). Zero runtime dependencies.
 ```bash
 cd path/to/your/repo
 
-pman                 # context view: unregistered? it offers to init (interactive)
-pman init            # register this repo; creates a project from the template
-pman ls              # all projects with their repos, current one marked
-pman ls frag         # filtered: only projects/repos matching "frag"
-pman status          # project context + worktree state of this directory
-pman show my-product # full project detail
-pman update          # refresh url/branch from git for every registered repo
-pman rm old-repo     # unregister (asks for confirmation in a terminal)
-pman rm --project old-product --yes   # remove a whole project non-interactively
+pman setup           # one command: register this repo + make it agent-ready
+pman brief           # the session opener: specs drift, open work, memory
+pman spec add docs/requirements.md   # put your specs under the hash gate
+pman spec check --ci # drift gate: exit 2 while any spec differs from baseline
+pman note add "Chose Hono over Express" --kind decision --source agent
 ```
 
 Non-interactive (scripts, agents):
 
 ```bash
-pman init --yes                                   # template defaults, no prompts
-pman init --project my-product --yes              # attach to (or create) a project
-pman init --project my-product \
-  --start-date 2026-01-15 \
-  --description "Main product" \
-  --status active --yes
+pman setup --project my-product --yes             # template defaults, no prompts
+pman brief --json                                 # deterministic machine output
 ```
 
 ## Commands
 
+### Set up once
+
 | Command | Description |
 |---|---|
-| `pman brief` | One-command session opener for humans and agents: project metadata, repos, specs with drift status, stack overview, recent notes (decisions first), and the agent write-back contract. Deterministic; `--json` carries schemaVersion 1. |
-| `pman skill install` | Generate an agent skill document for this repo: session-start instructions, the write-back contract, and an embedded `pman brief` snapshot (agents work without pman installed). Targets: `claude` → `.claude/skills/pman/SKILL.md` (default), `agents`/`opencode` → `AGENTS.md`, `copilot` → `.github/copilot-instructions.md`, `generic` → `.pman/SKILL.md`. Shared files embed the doc in an idempotent marked section. `--print` previews without writing. |
-| `pman todo add <title>` | Create a task (`--status backlog/todo/doing/done`, `--priority low/normal/high`, `--assignee`, `--links`). Project resolved from context or `--project`. |
-| `pman todo ls [query]` | List tasks, priority first; `--status` filters one column or `all` (default). |
-| `pman todo mv <id> <status>` / `todo done <id>` | Move a task between columns / complete it. |
-| `pman todo rm <id>` | Delete a task (confirmation / `--yes`). |
-| `pman board` | Text kanban: side-by-side `backlog \| todo \| doing \| done`, priority-sorted; `--json` gives columns with counts. |
+| `pman setup` | One-shot agent-readiness: register the repo (when missing), install skill docs (`claude` + `agents` + `copilot` by default; `--target` limits), export rules (when any exist). Idempotent. |
+| `pman init` | Register the current repo and attach it to a project only. `--project` selects/creates the target. |
 | `pman rule add <text>` | Record a project rule (constraint every session must follow); `--tags a,b`. |
 | `pman rule ls / rule rm <id>` | List / delete rules. |
 | `pman rules export` | Render rules into agent instruction files with an idempotent marked section: `CLAUDE.md` (claude), `AGENTS.md` (agents/opencode), `.github/copilot-instructions.md` (copilot), `.pman/rules.md` (generic). `--print` previews. |
-| `pman ui` | Read-only web dashboard (localhost): project sidebar, repos, specs with drift badges, stack overview, notes timeline with kind filters. `--port` (default 7800, `0` = free port), `--no-open` for headless. JSON API mirrors CLI reports. |
-| `pman` (no command) | Resolve the current directory: registered → status summary; unregistered → offer init (interactive) or hint (non-interactive, exit 1). Works from any subdirectory of a registered repo. |
-| `pman init` | Register the current repo and attach it to a project. `--project` selects/creates the target. |
-| `pman ls [query]` | List projects with their repos; optional case-insensitive filter on project/repo names; `(current)` marks this directory's repo. |
-| `pman status` | Show the project/repo context of the current directory, including worktree state (changed files, ahead/behind upstream, last commit). |
-| `pman show <name>` | Full detail of one project: metadata and every registered repo. |
-| `pman update` | Re-inspect registered repos and refresh url/branch/name from git. Scope with `--project <name>`. |
-| `pman rm <repo>` | Unregister a repo (by path or unique name; ambiguous names list their paths). Requires confirmation, or `--yes` non-interactively. |
-| `pman rm --project <name>` | Delete a whole project and unregister all its repos. Same confirmation rules. |
-| `pman note add <text>` | Record a project memory: `--kind decision` (default) / `fact` / `event` / `say`, `--tags a,b`, `--source human/agent/cli`. Project resolved from the current directory or `--project`. |
+
+### Session opener
+
+| Command | Description |
+|---|---|
+| `pman brief` | THE status surface: project metadata, repos, specs with drift status, stack overview, open work (tasks + rules), recent notes (decisions first), and the agent write-back contract. Deterministic; `--json` carries schemaVersion 1. |
+| `pman recall [query]` | Full-text recall over notes (FTS5, text + tags). Without a query: most recent notes. Scope: current project, `--project <name>`, or `--all`. Filters: `--kind`, `--tag`, `--since`, `--limit`. |
+
+### Write back during a session
+
+| Command | Description |
+|---|---|
+| `pman note add <text>` | Record a project memory: `--kind decision` (default) / `fact` / `event` / `say`, `--tags a,b`, `--source human/agent/cli`. |
 | `pman note rm <id>` | Delete a note by id (confirmation / `--yes`). |
-| `pman recall [query]` | Full-text recall over notes (FTS5, text + tags). Without a query: most recent notes. Scope: current project, `--project <name>`, or `--all` for cross-project memory. Filters: `--kind`, `--tag`, `--since`, `--limit`. |
+| `pman todo add <title>` | Create a task (`--status backlog/todo/doing/done`, `--priority low/normal/high`, `--assignee`, `--links`). |
+| `pman todo ls [query]` | List tasks, priority first; `--status` filters one column or `all` (default). |
+| `pman todo mv <id> <status>` / `todo done <id>` | Move a task between columns / complete it. |
+| `pman todo rm <id>` | Delete a task (confirmation / `--yes`). |
 | `pman spec add <path> [...]` | Register spec documents (must live inside a registered repo). Title comes from `--title`, the first markdown heading, or the file name. Content is sha256-hashed as the staleness baseline. Re-adding a path re-baselines it. |
-| `pman spec ls [query]` | List registered specs with staleness status (`ok` / `changed` / `missing`); filter on path/title/repo. |
-| `pman spec check` | Verify every spec in scope against its registered hash. Report only by default; add `--ci` for a gate: deterministic output, exit 2 on any drift. |
-| `pman spec update <id>` | Re-baseline one spec after an intentional edit. |
+| `pman spec update <id>` | Re-baseline one spec after an intentional (human-reviewed) edit. |
 | `pman spec rm <id>` | Remove a spec registration (confirmation / `--yes`). |
+
+### Guardrails and views
+
+| Command | Description |
+|---|---|
+| `pman spec check` | Verify every spec in scope against its registered hash. Report only by default; add `--ci` for a gate: deterministic output, exit 2 on any drift. |
+| `pman spec ls [query]` | List registered specs with staleness status (`ok` / `changed` / `missing`). |
+| `pman board` | Text kanban: side-by-side `backlog \| todo \| doing \| done`, priority-sorted; `--json` gives columns with counts. |
+| `pman ui` | Read-only web dashboard (localhost): project sidebar, repos, specs with drift badges, stack overview, notes timeline with kind filters. `--port` (default 7800, `0` = free port), `--no-open` for headless. JSON API mirrors CLI reports. |
 | `pman stack` | Tech stack overview per repo from manifests (`package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`): languages, frameworks, package managers (from lockfiles). Best-effort and read-only; never stored. |
-| `pman sbom` | CycloneDX 1.5 SBOM built from lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `go.sum`, `Cargo.lock`, `poetry.lock`, `uv.lock`). Deduplicated, sorted, deterministic under `--ci`. `--out <file>` writes it to disk. |
+
+### Agent integration
+
+| Command | Description |
+|---|---|
+| `pman skill install` | Generate an agent skill document for this repo: session-start instructions, the write-back contract, and an embedded `pman brief` snapshot (agents work without pman installed). Targets: `claude` → `.claude/skills/pman/SKILL.md` (default), `agents`/`opencode` → `AGENTS.md`, `copilot` → `.github/copilot-instructions.md`, `generic` → `.pman/SKILL.md`. Idempotent marked sections in shared files. `--print` previews without writing. |
+
+### Registry maintenance
+
+| Command | Description |
+|---|---|
+| `pman` (no command) | Resolve the current directory: registered → status summary; unregistered → offer init (interactive) or hint (non-interactive, exit 1). Works from any subdirectory of a registered repo. |
+| `pman ls [query]` | List projects with their repos; optional case-insensitive filter; `(current)` marks this directory's repo. |
+| `pman status` | Show the project/repo context of the current directory, including worktree state (changed files, ahead/behind upstream, last commit). |
+| `pman update` | Re-inspect registered repos and refresh url/branch/name from git. Scope with `--project <name>`. |
+| `pman rm <repo>` / `pman rm --project <name>` | Unregister a repo or delete a whole project. Requires confirmation, or `--yes` non-interactively. |
+| `pman show <name>` | **Deprecated** — superseded by `pman brief --project <name>`; will be removed before 1.0. |
 
 ## Options
 
 | Option | Applies to | Description |
 |---|---|---|
 | `--root <dir>` | all | Operate on `<dir>` instead of the current directory. |
-| `--project <name>` | init, update, rm, note, recall, spec, stack, sbom | init: attach to project `<name>`; created from the template when missing. update/rm: scope to `<name>`. note/recall/spec/stack/sbom: explicit project scope. |
+| `--project <name>` | init, setup, update, rm, note, recall, spec, stack, board, brief | init/setup: attach to project `<name>` (created from the template when missing). update/rm: scope to `<name>`. others: explicit project scope. |
 | `--start-date <date>` | init | Project start date `YYYY-MM-DD`. |
 | `--description <text>` | init | Project description. |
-| `--status <text>` | init | Project status (template default: `active`). |
-| `--all` | recall, spec, stack, sbom | Scope to every project (cross-project recall / repo-wide aggregation). |
+| `--status <text>` | init, todo | init: project status (template default: `active`). todo add: initial column (`todo`). todo ls: filter one column or `all` (default). |
+| `--all` | recall, spec, stack, board | Scope to every project (cross-project recall / repo-wide aggregation). |
 | `--title <text>` | spec add | Override the spec title (default: first markdown heading, else file name). |
-| `--out <file>` | sbom | Write the CycloneDX document to `<file>`. |
-| `--format <format>` | sbom | Output format (default: `cyclonedx`). |
-| `--ci` | spec check, sbom | Deterministic output; `spec check --ci` exits 2 when any spec changed or is missing (gate); `sbom --ci` omits the wall-clock timestamp. |
+| `--ci` | spec check | Deterministic output; exits 2 when any spec changed or is missing (gate). |
+| `--target <target>` | skill install, rules export, setup | `claude` (default) / `agents` / `copilot` / `opencode` / `generic`. setup default: all three main surfaces. |
+| `--priority <priority>` / `--assignee <name>` / `--links <ids>` | todo add | Task fields. |
 | `--yes`, `-y` | all | Non-interactive: template defaults, never prompt; **required for `rm` outside a terminal**. |
 | `--json` | all | Machine-readable JSON on stdout; includes `schemaVersion`. |
 | `-h`, `--help` / `-v`, `--version` | — | Help / version. |
@@ -140,22 +159,20 @@ diff, `spec check --ci` fails until someone consciously re-baselines with
 `spec update` (or re-runs `spec add`). The registry lives in `pman.db`; the
 documents stay where they are — nothing is copied.
 
-## Stack overview and SBOM
+## Stack overview
 
 `pman stack` answers "what is this project built with" straight from the
-manifests, aggregated across every repo of the project; `pman sbom` produces a
-standards-compliant CycloneDX 1.5 inventory from the lockfiles:
+manifests, aggregated across every repo of the project:
 
 ```bash
 pman stack                       # per-repo manifests + project-level overview
 pman stack --json                # schemaVersion 1
-pman sbom --json                 # raw CycloneDX document on stdout
-pman sbom --out bom.cdx.json --ci  # deterministic file for pipelines
 ```
 
-Both are read-only and best-effort: unknown manifests are skipped, never
-guessed. `sbom --ci` derives the serial number from the sorted component list
-and omits the timestamp, so identical inputs produce byte-identical output.
+Read-only and best-effort: unknown manifests are skipped, never guessed.
+
+> SBOM generation was removed in v0.7: dedicated tools (`cyclonedx-npm`,
+> `syft`) do it better, and pman stays focused on project memory.
 
 ## The default template
 

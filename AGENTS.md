@@ -42,21 +42,28 @@ status: active | started 2026-12-04
 ## Repos (1)
 - pmem (no remote) [main] - c:\users\wilsonlo\downloads\dev\test\pmem
 
-## Specs (7; 0 changed, 0 missing)
+## Specs (7; 1 changed, 0 missing)
 - [ok] docs/specs/agent-skills.md - Agent skills: sync project state into agent sessions
 - [ok] docs/specs/v0.1-registry.md - v0.1 — Registry: projects and repos
 - [ok] docs/specs/v0.2-context.md - v0.2 — Context: walk-up resolution and git state
 - [ok] docs/specs/v0.3-memory.md - v0.3 — Project memory: notes and recall
-- [ok] docs/specs/v0.4-specs-stack-sbom.md - v0.4 — Specs, stack overview, SBOM
+- [changed] docs/specs/v0.4-specs-stack-sbom.md - v0.4 — Specs, stack overview, SBOM
 - [ok] docs/specs/v0.5-webui.md - v0.5 — Web UI: per-project dashboard
 - [ok] docs/specs/v0.6-kanban-rules.md - v0.6 — Kanban/todo and rules
 
 ## Stack
 languages node | frameworks typescript | package managers npm
 
-## Recent notes (5, decisions first)
+## Open work: tasks 1 todo, 1 doing, 1 backlog (0 done) | rules 3
+  doing: #1 Publish pman-cli to npm (changesets flow)
+
+## Recent notes (9, decisions first)
 - #2 [decision] 2026-12-04 Plan: add agent-facing skill docs so agents sync project state at session start (pman brief / SKILL.md); spec registered as docs/specs/agent-skills.md #agent #skills #session-sync (human)
 - #4 [fact] 2026-12-04 Dogfood findings 2026-12-04: (1) FIXED sbom named workspace lockfile entries by path - now uses entry.name. (2) stack does not recurse into workspaces - root package.json only; propose --deep walk of packages/*. (3) sbom has no dev/prod filter - private monorepo emits 323 dev-dep components; propose --prod or devDeps exclusion. (4) spec add accepts multiple paths (works well); a directory/glob mode would help bulk onboarding. #dogfood #improvements (agent)
+- #10 [event] 2026-12-04 Shipped pman v0.6: schema v4 (tasks+rules), pman todo add/ls/mv/done/rm, pman board text kanban, pman rule add/ls/rm, pman rules export (CLAUDE.md/AGENTS.md/copilot-instructions.md marked sections). Brief now shows open work + rules count. 67 tests green. Dogfooded: 3 rules + 3 tasks live on pmem project. #v0-6-kanban-rules (agent)
+- #9 [event] 2026-12-04 Shipped pman ui v0.5: read-only localhost dashboard (project sidebar, repos, spec drift badges, stack, notes timeline with kind filters), /api/projects /api/brief /api/notes mirror CLI reports schemaVersion 1, --port 0 free-port for tests, 60 tests green. Server running at http://127.0.0.1:7800 for dogfooding. #webui-v0-5 (agent)
+- #8 [event] 2026-12-04 Added skill targets: copilot (.github/copilot-instructions.md) and opencode (AGENTS.md alias, loads natively); marked-section mechanism generalized. #skill-targets (agent)
+- #7 [event] 2026-12-04 Shipped pman skill install: SKILL.md generation (claude/agents/generic targets, idempotent marked section in AGENTS.md, embedded brief snapshot). agent-skills spec acceptance 1+3+4 met; MCP server remains open. #skill-agent-skills (agent)
 - #6 [event] 2026-12-04 Shipped pman brief: deterministic session opener (project+repos+specs drift+stack+notes decisions-first+write-back contract), text/--json, 53 tests green. Agent-skills spec re-baselined. #brief-agent-skills (agent)
 - #5 [event] 2026-12-04 Committed specs + sbom workspace fix (commit on main, 2026-12-04) #specs #sbom (agent)
 - #3 [event] 2026-12-04 Roadmap specs v0.1-v0.6 registered under docs/specs/ (v0.5 webui + v0.6 kanban/rules still planned) #roadmap #specs (agent)

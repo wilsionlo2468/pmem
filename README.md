@@ -11,10 +11,12 @@ so humans (and AI agents) can spend their attention where it matters.
 
 | Package | Status | What it does |
 |---|---|---|
-| [pman-cli](packages/pman-cli/README.md) | v0.4 in development | Project manager (`pman`): registry + project memory (notes/FTS5 recall), spec drift gate, stack overview, CycloneDX SBOM — SQLite-backed, zero-dep |
-| [repo-lens](packages/repo-lens/README.md) | v0.1 in development | Spec-code drift gate: fail only on new broken references between docs and code (`contracts`); roadmap: `map`, `diff` |
+| [pman-cli](packages/pman-cli/README.md) | **v0.7 - the product** | Project manager (`pman`): registry + curated project memory (notes/FTS5 recall), hash-gated specs, tasks/rules, agent skill docs + one-shot `setup`, session-opener `brief`, read-only web UI — SQLite-backed, zero-dep |
+| [repo-lens](packages/repo-lens/README.md) | v0.1, to be absorbed into pman-cli | Spec-code drift gate: fail only on new broken references between docs and code (`contracts`); future: folds into `pman spec check` as its deeper mode |
 | [todo-ratchet](packages/todo-ratchet/README.md) | parked | TODO baseline gate: fail only on **new** TODOs, never on existing ones (kept as the template reference; agent-first repos mostly leave stubs and spec drift instead of TODOs) |
-| git-sweeper | planned | Stale branch cleanup with a safe, modern UX |
+
+Scope cuts (2026-12 consolidation): `git-sweeper` removed from the roadmap —
+its scenario is covered elsewhere; one CLI, one story.
 
 ## Design contract
 
@@ -49,7 +51,7 @@ Releases use [Changesets](https://github.com/changesets/changesets):
 ## Bootstrap checklist (one-time)
 
 - [ ] Create the GitHub repository and push this monorepo.
-- [ ] Register npm package names: `todo-ratchet`, `repo-lens`, `git-sweeper`.
+- [ ] Register npm package names: `pman-cli`, `repo-lens`.
 - [ ] Create an npm automation token and add it as the `NPM_TOKEN` repository secret.
 - [ ] (Optional) Enable the `@changesets/changelog-github` plugin once the repo slug is known.
 

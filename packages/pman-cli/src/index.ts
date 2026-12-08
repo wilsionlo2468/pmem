@@ -31,7 +31,6 @@ export {
 } from "./specs.js";
 export type { SpecWithRepo } from "./db.js";
 export { runStack, StackError, formatStackText, type StackReport, type RepoStack, type ManifestInfo } from "./stack.js";
-export { runSbom, SbomError, formatSbomText, type SbomResult, type RawComponent } from "./sbom.js";
 export { runBrief, BriefError, formatBriefText, type BriefReport, type BriefNoteLine, type BriefSpecLine, type BriefRepoLine } from "./brief.js";
 export { runSkillInstall, SkillError, SKILL_TARGETS, MARKED_TARGETS, upsertMarkedSection, type SkillTarget, type SkillInstallResult } from "./skill.js";
 export { startUi, UiError, type UiOptions } from "./ui.js";
@@ -47,6 +46,7 @@ export {
   type TodoAddOptions,
 } from "./todos.js";
 export { runRuleAdd, runRuleList, runRuleRemove, runRulesExport, RuleError, formatRuleListText, formatRuleLine, type RuleListResult, type RulesExportResult } from "./rules.js";
+export { runSetup, SetupError, formatSetupText, type SetupResult, type SetupOptions, type SetupFileResult } from "./setup.js";
 export { TASK_STATUSES, TASK_PRIORITIES, type TaskStatus, type TaskPriority, type TaskRow, type TaskWithProject, type RuleRow, type RuleWithProject } from "./db.js";
 export { EXIT_CODES } from "./exit-codes.js";
 export type { ExitCode } from "./exit-codes.js";

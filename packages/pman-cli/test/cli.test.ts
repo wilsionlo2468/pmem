@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile, readFile, access } from "node:fs/promises";
+﻿import { mkdtemp, mkdir, rm, writeFile, readFile, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
@@ -153,11 +153,13 @@ describe("pman cli", () => {
     expect(report.git.ahead).toBeNull();
   });
 
-  test("show prints full project detail; unknown project exits 2", async () => {
+  test("show prints full project detail but warns deprecation; unknown project exits 2", async () => {
     const dir = await makeRepo("shown");
     await pman(["init", "--project", "detail", "--description", "shown project", "--yes"], dir);
     const result = await pman(["show", "detail"], dir);
     expect(result.exitCode).toBe(0);
+    expect(result.stderr).toContain("Deprecation");
+    expect(result.stderr).toContain("pman brief --project");
     expect(result.stdout).toContain("Project: detail");
     expect(result.stdout).toContain("Description: shown project");
     expect(result.stdout).toContain("Repos:");
@@ -555,98 +557,6 @@ describe("pman stack", () => {
   });
 });
 
-describe("pman sbom", () => {
-  const LOCK = JSON.stringify({
-    name: "nodeapp",
-    lockfileVersion: 3,
-    packages: {
-      "": { name: "nodeapp", version: "1.0.0" },
-      "node_modules/react": { version: "18.2.0" },
-      "node_modules/@scope/widget": { version: "2.1.3" },
-      "node_modules/react/node_modules/loose-envify": { version: "1.4.0" },
-    },
-  });
-
-  test("emits a valid deterministic CycloneDX document under --ci", async () => {
-    const dir = await makeRepo("sbomrepo");
-    await writeFile(join(dir, "package-lock.json"), LOCK, "utf8");
-    await pman(["init", "--yes"], dir);
-
-    const first = await pman(["sbom", "--json", "--ci"], dir);
-    expect(first.exitCode).toBe(0);
-    const second = await pman(["sbom", "--json", "--ci"], dir);
-    expect(second.stdout).toBe(first.stdout);
-
-    const bom = JSON.parse(first.stdout) as {
-      bomFormat: string;
-      specVersion: string;
-      serialNumber: string;
-      version: number;
-      metadata: { component: { name: string }; timestamp?: string };
-      components: { type: string; name: string; version: string; purl: string }[];
-    };
-    expect(bom.bomFormat).toBe("CycloneDX");
-    expect(bom.specVersion).toBe("1.5");
-    expect(bom.serialNumber).toMatch(/^urn:uuid:[0-9a-f-]{36}$/);
-    expect(bom.metadata.timestamp).toBeUndefined();
-    expect(bom.metadata.component.name).toBe("nodeapp");
-    const purls = bom.components.map((component) => component.purl);
-    expect(purls).toContain("pkg:npm/react@18.2.0");
-    expect(purls).toContain("pkg:npm/%40scope/widget@2.1.3");
-    expect(purls).toContain("pkg:npm/loose-envify@1.4.0");
-    expect(purls).toEqual([...purls].sort());
-    expect(bom.components).toHaveLength(3);
-  });
-
-  test("default mode includes a timestamp, aggregates projects, and writes --out", async () => {
-    const dir = await makeRepo("sbomagg");
-    await writeFile(join(dir, "package-lock.json"), LOCK, "utf8");
-    await pman(["init", "--yes"], dir);
-
-    const withTs = JSON.parse((await pman(["sbom", "--json"], dir)).stdout) as { metadata: { timestamp?: string } };
-    expect(withTs.metadata.timestamp).toMatch(/^\d{4}-\d{2}-\d{2}T/);
-
-    const outPath = join(dir, "bom.cdx.json");
-    const written = await pman(["sbom", "--out", "bom.cdx.json"], dir);
-    expect(written.exitCode).toBe(0);
-    expect(written.stdout).toContain("Wrote SBOM");
-    const file = JSON.parse(await readFile(outPath, "utf8")) as { bomFormat: string; components: unknown[] };
-    expect(file.bomFormat).toBe("CycloneDX");
-    expect(file.components).toHaveLength(3);
-  });
-
-  test("workspace entries in a lockfile use the package name, not the path", async () => {
-    const dir = await makeRepo("wsbom");
-    const wsLock = JSON.stringify({
-      name: "root",
-      lockfileVersion: 3,
-      packages: {
-        "": { name: "root", version: "0.0.0" },
-        "packages/inner": { name: "inner-pkg", version: "1.2.0" },
-        "packages/plain": { version: "2.0.0" },
-        "node_modules/react": { version: "18.2.0" },
-      },
-    });
-    await writeFile(join(dir, "package-lock.json"), wsLock, "utf8");
-    await pman(["init", "--yes"], dir);
-    const result = await pman(["sbom", "--json", "--ci"], dir);
-    expect(result.exitCode).toBe(0);
-    const bom = JSON.parse(result.stdout) as { components: { purl: string }[] };
-    const purls = bom.components.map((component) => component.purl);
-    expect(purls).toContain("pkg:npm/inner-pkg@1.2.0");
-    expect(purls).toContain("pkg:npm/plain@2.0.0");
-    expect(purls).not.toContain("pkg:npm/packages/inner@1.2.0");
-    expect(bom.components).toHaveLength(3);
-  });
-
-  test("without scope it exits 2 with a scope hint", async () => {
-    const dir = await makeRepo("nosbom");
-    const result = await pman(["sbom"], dir);
-    expect(result.exitCode).toBe(2);
-    expect(result.stderr).toContain("Cannot determine scope");
-  });
-});
-
 describe("pman brief", () => {
   async function makeBriefRepo(name: string): Promise<string> {
     const dir = await makeRepo(name);
@@ -845,7 +755,7 @@ describe("pman skill install", () => {
 
     const unknown = await pman(["skill", "install", "--target", "stuff"], dir);
     expect(unknown.exitCode).toBe(2);
-    expect(unknown.stderr).toContain("Unknown skill target: stuff");
+    expect(unknown.stderr).toContain("Unknown agent target: stuff");
   });
 });
 
@@ -1070,5 +980,59 @@ describe("pman rule + rules export (v0.6)", () => {
     const result = await pman(["rules", "export"], dir);
     expect(result.exitCode).toBe(2);
     expect(result.stderr).toContain("must run inside a registered repo");
+  });
+});
+
+describe("pman setup (v0.7 consolidation)", () => {
+  test("registers an unregistered repo, installs skills, exports rules - one command", async () => {
+    const dir = await makeRepo("setuprepo");
+    await mkdir(join(dir, "docs", "specs"), { recursive: true });
+    await writeFile(join(dir, "docs", "specs", "main.md"), "# Setup Spec\n\nContent.\n", "utf8");
+    const result = await pman(["setup", "--project", "setupproj", "--yes"], dir);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("Project: setupproj [active] - registered (new project)");
+    expect(result.stdout).toContain(join(".claude", "skills", "pman", "SKILL.md"));
+    expect(result.stdout).toContain("AGENTS.md");
+    expect(result.stdout).toContain(join(".github", "copilot-instructions.md"));
+    expect(result.stdout).toContain("Rules: none recorded yet");
+    expect(result.stdout).toContain("pman brief");
+
+    const skillDoc = await readFile(join(dir, ".claude", "skills", "pman", "SKILL.md"), "utf8");
+    expect(skillDoc).toContain("# pman - project memory for setupproj");
+
+    // second run: already registered, files updated
+    await pman(["rule", "add", "Always dogfood"], dir);
+    const again = await pman(["setup"], dir);
+    expect(again.exitCode).toBe(0);
+    expect(again.stdout).toContain("already registered");
+    expect(again.stdout).toContain("Rules:");
+    expect(again.stdout).toContain("(1 rule(s))");
+    const agentsDoc = await readFile(join(dir, "AGENTS.md"), "utf8");
+    expect(agentsDoc).toContain("Always dogfood");
+  });
+
+  test("--target limits installed surfaces; --json carries schemaVersion", async () => {
+    const dir = await makeRepo("setuptarget");
+    const result = await pman(["setup", "--target", "agents", "--yes", "--json"], dir);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("AGENTS.md");
+    const report = JSON.parse(result.stdout) as {
+      schemaVersion: number;
+      command: string;
+      skills: { target: string }[];
+      rules: { attempted: boolean; exported: boolean };
+    };
+    expect(report.schemaVersion).toBe(1);
+    expect(report.command).toBe("setup");
+    expect(report.skills.map((skill) => skill.target)).toEqual(["agents"]);
+    expect(report.rules.exported).toBe(false);
+    await expect(access(join(dir, ".claude"))).rejects.toThrow();
+  });
+
+  test("unknown target exits 2", async () => {
+    const dir = await makeRepo("setupbad");
+    const result = await pman(["setup", "--target", "stuff", "--yes"], dir);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("Unknown agent target: stuff");
   });
 });
