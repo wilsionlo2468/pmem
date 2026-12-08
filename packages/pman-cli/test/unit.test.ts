@@ -142,6 +142,16 @@ describe("db", () => {
     expect(Number(taskCount.n)).toBe(0);
   });
 
+  test("refuses to open a database from a newer pman", () => {
+    const dbPath = join(tmp, "future.db");
+    const db = openDb(dbPath);
+    openDbs.push(db);
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`);
+    db.close();
+    openDbs.pop();
+    expect(() => openDb(dbPath)).toThrowError(/newer pman/);
+  });
+
   test("normalizePathKey is case-insensitive on Windows only", () => {
     const a = normalizePathKey("C:\\Dev\\Repo");
     const b = normalizePathKey("c:\\dev\\repo");

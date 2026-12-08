@@ -1,4 +1,4 @@
-export { openDb, homeDir, normalizePathKey, DB_FILENAME, SCHEMA_VERSION } from "./db.js";
+export { openDb, homeDir, normalizePathKey, DB_FILENAME, SCHEMA_VERSION, DbVersionError } from "./db.js";
 export type { ProjectRow, RepoRow, RepoWithProject } from "./db.js";
 
 export { inspectGit, defaultStartDate, inspectGitState, EMPTY_GIT_STATE, type GitInfo, type GitState } from "./git.js";

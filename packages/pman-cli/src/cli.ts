@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createRequire } from "node:module";
 import type { DatabaseSync } from "node:sqlite";
-import { openDb } from "./db.js";
+import { openDb, DbVersionError } from "./db.js";
 import { resolveContext, NOT_REGISTERED_HINT } from "./context.js";
 import { runInit, InitError, type InitOptions } from "./init.js";
 import { writeUnregisteredHint } from "./ls.js";
@@ -1443,6 +1443,7 @@ main().then(
   },
   (error: unknown) => {
     if (
+      error instanceof DbVersionError ||
       error instanceof InitError ||
       error instanceof NoteError ||
       error instanceof RecallError ||

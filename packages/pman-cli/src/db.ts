@@ -189,9 +189,22 @@ export function openDb(path?: string): DatabaseSync {
   return db;
 }
 
+export class DbVersionError extends Error {
+  constructor(readonly dbVersion: number) {
+    super(
+      `This pman database was created by a newer pman (schema ${dbVersion} > ${SCHEMA_VERSION}). Upgrade pman first: npm i -g pman-cli@latest`,
+    );
+    this.name = "DbVersionError";
+  }
+}
+
 function migrate(db: DatabaseSync): void {
   const row = db.prepare("PRAGMA user_version").get() as { user_version: number | bigint };
   const version = Number(row.user_version);
+  if (version > SCHEMA_VERSION) {
+    db.close();
+    throw new DbVersionError(version);
+  }
   if (version < 1) {
     db.exec(MIGRATION_1);
   }
