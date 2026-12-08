@@ -126,9 +126,10 @@ Write back (during a session):
   note rm <id>
          Delete a note by id (confirmation / --yes like rm).
   todo (interactive)
-         In a terminal with no subcommand: opens the interactive board -
-         type-to-filter, arrows to pick a task, then move / done / delete /
-         details. Non-interactive requires a subcommand.
+         In a terminal with no subcommand: opens the interactive kanban -
+         single-key hotkeys (n new / d done / m move / v view / x delete),
+         arrows to navigate columns and tasks, / to filter, Enter for the
+         action menu, q to quit. Non-interactive requires a subcommand.
   todo add <title> [--status S] [--priority P] [--assignee A]
          Create a task for the context project. Status: backlog | todo
          (default) | doing | done. Priority: low | normal | high (default).

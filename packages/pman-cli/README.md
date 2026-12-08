@@ -63,7 +63,7 @@ pman brief --json                                 # deterministic machine output
 |---|---|
 | `pman note add` | Record a project memory: `--kind decision` (default) / `fact` / `event` / `say`, `--tags a,b`, `--source human/agent/cli`. **In a terminal without text:** opens `$EDITOR` with a template (git-commit style) then a kind picker. |
 | `pman note rm <id>` | Delete a note by id (confirmation / `--yes`). |
-| `pman todo` | **Interactive board** (terminal): type-to-filter, arrows pick a task, then move / done / delete / details; repaints after every action. Backlog.md-style. |
+| `pman todo` | **Interactive kanban** (terminal): single-key hotkeys — `n` new, `d` done, `m` move, `v` view, `x` delete — arrows navigate, `/` filter, Enter opens the action menu, `q` quits. Repaints after every action. |
 | `pman todo add <title>` | Create a task (`--status backlog/todo/doing/done`, `--priority low/normal/high`, `--assignee`, `--links`). |
 | `pman todo ls [query]` | List tasks, priority first; `--status` filters one column or `all` (default). |
 | `pman todo mv <id> <status>` / `todo done <id>` | Move a task between columns / complete it. |
