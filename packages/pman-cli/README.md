@@ -1,15 +1,15 @@
 # pman (pman-cli)
 
-> Project manager: project memory for humans and agents.
+> Personal, local project manager: capture fast, see every project's running status, get meaningful insight.
 
 `pman` keeps one SQLite database of every project you run and every repo it
-contains — plus curated project state: specs (hash-gated), decisions and facts
-(notes), rules, and tasks. One project can span many repos. No config files
-inside your repos, no cloud, no daemon: just `pman.db` in your home directory.
+contains — plus curated project state: specs (hash-gated), notes, rules, and
+tasks. One project can span many repos. Local-first, no cloud, no daemon,
+zero runtime dependencies.
 
-The workflow in one line: **set up once with `pman setup`, open every session
-with `pman brief`, write back with `note` / `todo` / `spec update`, and let
-`spec check --ci` guard against drift.**
+The workflow in one line: **`pman ls` to see what's running, `pman insight`
+for what needs attention, `pman n "<text>"` to capture in one shot, and
+`spec check --ci` to guard specs.**
 
 ## Install
 
@@ -25,10 +25,11 @@ Requires Node.js >= 22.5 (built-in `node:sqlite`). Zero runtime dependencies.
 cd path/to/your/repo
 
 pman setup           # one command: register this repo + make it agent-ready
-pman brief           # the session opener: specs drift, open work, memory
-pman spec add docs/requirements.md   # put your specs under the hash gate
+pman ls              # every project's running status at a glance
+pman insight         # what needs attention today (drift/dirty/stale/stuck)
+pman n "idea: cache the API responses"   # quick capture, one shot
+pman board           # interactive kanban (terminal)
 pman spec check --ci # drift gate: exit 2 while any spec differs from baseline
-pman note add "Chose Hono over Express" --kind decision --source agent
 ```
 
 Non-interactive (scripts, agents):

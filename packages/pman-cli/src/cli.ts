@@ -4,7 +4,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { openDb } from "./db.js";
 import { resolveContext, NOT_REGISTERED_HINT } from "./context.js";
 import { runInit, InitError, type InitOptions } from "./init.js";
-import { listAll, buildLsReport, formatLsText, writeUnregisteredHint } from "./ls.js";
+import { writeUnregisteredHint } from "./ls.js";
+import { buildLsReportWithStatus, formatLsTextWithStatus } from "./ls.js";
 import { buildStatusReport, formatStatusText } from "./status.js";
 import { inspectGitState } from "./git.js";
 import { runRm, RmError, type RmOutcome } from "./rm.js";
@@ -38,6 +39,7 @@ import {
 } from "./todos.js";
 import { runRuleAdd, runRuleList, runRuleRemove, runRulesExport, RuleError, formatRuleListText } from "./rules.js";
 import { runSetup, SetupError, formatSetupText } from "./setup.js";
+import { runInsight, InsightError, formatInsightText } from "./insight.js";
 import { isInteractive, selectList, openInEditor, stripTemplateComments } from "./interactive.js";
 import { interactiveBoard } from "./todo-interactive.js";
 import { ScopeError } from "./scope.js";
@@ -47,7 +49,7 @@ import { EXIT_CODES, type ExitCode } from "./exit-codes.js";
 
 class CliError extends Error {}
 
-const COMMANDS = ["init", "ls", "status", "show", "update", "rm", "note", "recall", "spec", "stack", "brief", "skill", "ui", "todo", "board", "rule", "rules", "setup"] as const;
+const COMMANDS = ["init", "ls", "status", "show", "update", "rm", "note", "recall", "spec", "stack", "brief", "skill", "ui", "todo", "board", "rule", "rules", "setup", "insight"] as const;
 type Command = (typeof COMMANDS)[number];
 
 interface Options {
@@ -92,6 +94,16 @@ The workflow in one line: set up once with "setup", open every session with
 "brief", write back with "note / todo / spec update", and let "spec check --ci"
 guard against drift.
 
+Commands:
+  ls [query]
+     Cross-project running status: per project - repos, open/doing tasks,
+     spec drift, git activity, uncommitted files; then its repos. The
+     current repo is marked. Optional filter on project/repo names.
+  insight
+     What needs attention today, across every project: spec drift, dirty
+     worktrees, unpushed/behind repos, stale repos (>= 90 days without a
+     commit), tasks stuck in doing (>= 14 days). Deterministic thresholds.
+
 Set up once:
   setup [--project P] [--target T] [--yes]
          Make this repo agent-ready: register it (when missing), install
@@ -117,6 +129,11 @@ Session opener:
          Full-text recall of notes (text + tags). Without a query: the most
          recent notes. Scope: current project, or --project <name>, or --all
          for cross-project recall.
+
+Quick capture:
+  n <text> [--kind K] [--tags a,b]
+         Alias for: pman note add <text>. The shortest way to record a
+         thought against the current project.
 
 Write back (during a session):
   note add [<text>] [--kind K] [--tags a,b] [--source S]
@@ -249,6 +266,7 @@ function getVersion(): string {
 function parseArgs(argv: readonly string[]): Options {
   const opts: Options = { all: false, positional: [], yes: false, json: false, ci: false, print: false, noOpen: false, help: false, version: false };
   let sawCommand = false;
+  let pendingNoteAdd = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     const valueOf = (flag: string): string => {
@@ -273,6 +291,13 @@ function parseArgs(argv: readonly string[]): Options {
     }
     if (!arg.startsWith("--")) {
       if (!sawCommand) {
+        if (arg === "n") {
+          // quick-capture alias: pman n <text...> === pman note add <text...>
+          opts.command = "note";
+          sawCommand = true;
+          pendingNoteAdd = true;
+          continue;
+        }
         if (!(COMMANDS as readonly string[]).includes(arg)) {
           throw new CliError(`Unknown command: ${arg} (expected: ${COMMANDS.join(", ")})`);
         }
@@ -386,6 +411,7 @@ function parseArgs(argv: readonly string[]): Options {
         throw new CliError(`Unknown option: ${arg}`);
     }
   }
+  if (pendingNoteAdd) opts.positional.unshift("add");
   validatePositionals(opts);
   return opts;
 }
@@ -397,6 +423,7 @@ function validatePositionals(opts: Options): void {
     case "init":
     case "status":
     case "update":
+    case "insight":
       if (pos.length > 0) throw new CliError(`Unexpected argument: ${pos[0]}`);
       break;
     case "ls":
@@ -1080,12 +1107,10 @@ async function main(): Promise<ExitCode> {
   if (opts.command === "ls") {
     const query = opts.positional[0];
     if (opts.json) {
-      const { reposByProject } = listAll(db);
-      const repoCounts = new Map<number, number>();
-      for (const [id, repos] of reposByProject) repoCounts.set(id, repos.length);
-      writeOut(JSON.stringify(buildLsReport(db, repoCounts, query), null, 2));
+      const report = await buildLsReportWithStatus(db, query);
+      writeOut(JSON.stringify(report, null, 2));
     } else {
-      writeOut(formatLsText(db, query));
+      writeOut(await formatLsTextWithStatus(db, query));
       writeUnregisteredHint(db, writeErr);
     }
     return EXIT_CODES.ok;
@@ -1371,6 +1396,24 @@ async function main(): Promise<ExitCode> {
       return EXIT_CODES.ok;
     } catch (error) {
       if (error instanceof SetupError || error instanceof SkillError || error instanceof RuleError || error instanceof InitError || error instanceof CliError) {
+        writeErr(error.message);
+        return EXIT_CODES.error;
+      }
+      throw error;
+    }
+  }
+
+  if (opts.command === "insight") {
+    try {
+      const report = await runInsight();
+      if (opts.json) {
+        writeOut(JSON.stringify(report, null, 2));
+      } else {
+        writeOut(formatInsightText(report));
+      }
+      return EXIT_CODES.ok;
+    } catch (error) {
+      if (error instanceof InsightError) {
         writeErr(error.message);
         return EXIT_CODES.error;
       }

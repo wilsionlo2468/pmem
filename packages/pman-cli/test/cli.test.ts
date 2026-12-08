@@ -931,8 +931,7 @@ describe("pman todo + board (v0.6)", () => {
     expect(note.stderr).toContain("Note text must not be empty");
   });
 
-  test("brief surfaces open work and rules count", async () => {
-    const dir = await makeTaskRepo("briefwork");
+  test("brief surfaces open work and rules count", async () => {    const dir = await makeTaskRepo("briefwork");
     await pman(["todo", "add", "In flight item", "--status", "doing"], dir);
     const result = await pman(["brief"], dir);
     expect(result.stdout).toContain("tasks 0 todo, 1 doing, 0 backlog");
@@ -1047,5 +1046,78 @@ describe("pman setup (v0.7 consolidation)", () => {
     const result = await pman(["setup", "--target", "stuff", "--yes"], dir);
     expect(result.exitCode).toBe(2);
     expect(result.stderr).toContain("Unknown agent target: stuff");
+  });
+});
+
+describe("pman v0.9: ls live status, insight, quick capture", () => {
+  test("ls --json attaches live status; n alias captures quickly", async () => {
+    const dir = await makeRepo("livels");
+    await mkdir(join(dir, "docs", "specs"), { recursive: true });
+    await writeFile(join(dir, "docs", "specs", "main.md"), "# Live Spec\n", "utf8");
+    await pman(["init", "--yes"], dir);
+    await pman(["spec", "add", "docs/specs/main.md"], dir);
+    await pman(["todo", "add", "One open task"], dir);
+    await pman(["todo", "add", "Doing task", "--status", "doing"], dir);
+
+    const result = await pman(["ls", "--json"], dir);
+    expect(result.exitCode).toBe(0);
+    const report = JSON.parse(result.stdout) as {
+      projects: { name: string; live: { reposTotal: number; openTasks: number; doingTasks: number; specsTotal: number; specDrift: number; lastActivity: string | null } }[];
+      summary: { projectCount: number };
+    };
+    expect(report.projects[0]!.name).toBe("livels");
+    expect(report.projects[0]!.live).toMatchObject({
+      reposTotal: 1,
+      openTasks: 2,
+      doingTasks: 1,
+      specsTotal: 1,
+      specDrift: 0,
+      lastActivity: "2026-01-15",
+    });
+
+    const text = await pman(["ls"], dir);
+    expect(text.stdout).toContain("tasks: 2 open, 1 doing");
+    expect(text.stdout).toContain("activity: 2026-01-15");
+
+    const quick = await pman(["n", "Quick capture via n", "--json"], dir);
+    expect(quick.exitCode).toBe(0);
+    const note = JSON.parse(quick.stdout) as { command: string; note: { text: string } };
+    expect(note.command).toBe("note-add");
+    expect(note.note.text).toBe("Quick capture via n");
+  });
+
+  test("insight reports drift, dirty worktree, stale and stuck findings", async () => {
+    const dir = await makeRepo("insightrepo");
+    await mkdir(join(dir, "docs", "specs"), { recursive: true });
+    await writeFile(join(dir, "docs", "specs", "main.md"), "# Insight Spec\n", "utf8");
+    await pman(["init", "--yes"], dir);
+    await pman(["spec", "add", "docs/specs/main.md"], dir);
+    await pman(["todo", "add", "Long running item", "--status", "doing"], dir);
+    await writeFile(join(dir, "docs", "specs", "main.md"), "# Changed\n", "utf8");
+    await writeFile(join(dir, "scratch.txt"), "uncommitted\n", "utf8");
+    // age the doing task beyond STUCK_DAYS deterministically
+    const dbPath = join(home.split("\\").join("/"), "pman.db");
+    await execa("node", [
+      "-e",
+      `const{DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(${JSON.stringify(dbPath)});db.prepare("UPDATE tasks SET updated_at='2026-01-01T00:00:00.000Z' WHERE title='Long running item'").run()`,
+    ]);
+
+    const result = await pman(["insight", "--json"], dir);
+    expect(result.exitCode).toBe(0);
+    const report = JSON.parse(result.stdout) as {
+      findings: { kind: string; project: string; detail: string }[];
+      summary: { projects: number };
+    };
+    const kinds = report.findings.map((finding) => finding.kind);
+    expect(kinds).toContain("drift");
+    expect(kinds).toContain("dirty");
+    expect(kinds).toContain("stale");
+    expect(kinds).toContain("stuck");
+    expect(report.summary.projects).toBeGreaterThanOrEqual(1);
+
+    const text = await pman(["insight"], dir);
+    expect(text.exitCode).toBe(0);
+    expect(text.stdout).toContain("Needs attention");
+    expect(text.stdout).toContain("[stuck]");
   });
 });

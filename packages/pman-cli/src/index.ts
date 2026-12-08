@@ -47,6 +47,8 @@ export {
 } from "./todos.js";
 export { runRuleAdd, runRuleList, runRuleRemove, runRulesExport, RuleError, formatRuleListText, formatRuleLine, type RuleListResult, type RulesExportResult } from "./rules.js";
 export { runSetup, SetupError, formatSetupText, type SetupResult, type SetupOptions, type SetupFileResult } from "./setup.js";
+export { runInsight, InsightError, formatInsightText, STALE_DAYS, STUCK_DAYS, type InsightReport, type InsightFinding, type FindingKind } from "./insight.js";
+export { buildLsReportWithStatus, formatLsTextWithStatus, collectProjectStatus, type LsLiveReport, type ProjectStatus } from "./ls.js";
 export { TASK_STATUSES, TASK_PRIORITIES, type TaskStatus, type TaskPriority, type TaskRow, type TaskWithProject, type RuleRow, type RuleWithProject } from "./db.js";
 export { EXIT_CODES } from "./exit-codes.js";
 export type { ExitCode } from "./exit-codes.js";
