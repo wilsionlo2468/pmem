@@ -1,5 +1,7 @@
 import { selectList, readKey, pressAnyKey } from "./interactive.js";
-import { runTodoList, runTodoMove, runTodoRemove, type TaskWithProject } from "./todos.js";
+import { input } from "./prompt.js";
+import { runTodoAdd, runTodoList, runTodoMove, runTodoRemove, type TaskWithProject } from "./todos.js";
+import { TodoError } from "./todos.js";
 import { TASK_STATUSES, type TaskStatus } from "./db.js";
 
 const CLEAR = "\x1b[2J\x1b[H";
@@ -124,7 +126,9 @@ export async function interactiveBoard(opts: BoardOptions): Promise<void> {
     if (filterMode) {
       lines.push(`${YELLOW}filter: ${query}${RESET}  ${DIM}(Enter apply - Esc clear)${RESET}`);
     } else {
-      lines.push(`${DIM}←/→ column  ↑/↓ task  Enter actions  / filter  q quit${RESET}`);
+      lines.push(
+        `${DIM}←/→ col  ↑/↓ task  ${RESET}${CYAN}n${RESET}${DIM} new  ${RESET}${CYAN}d${RESET}${DIM} done  ${RESET}${CYAN}m${RESET}${DIM} move  ${RESET}${CYAN}v${RESET}${DIM} view  ${RESET}${CYAN}x${RESET}${DIM} del  ${RESET}${CYAN}/${RESET}${DIM} filter  Enter menu  q quit${RESET}`,
+      );
     }
     if (statusLine.length > 0) lines.push(`${GREEN}${statusLine}${RESET}`);
     process.stdout.write(lines.join("\n"));
@@ -173,8 +177,82 @@ export async function interactiveBoard(opts: BoardOptions): Promise<void> {
     } else if (key.str === "q") {
       process.stdout.write(CLEAR);
       return;
+    } else if (key.str === "n") {
+      // quick add: inline title prompt (leaves raw mode for line editing)
+      process.stdout.write(CLEAR);
+      try {
+        const title = (await input("Task title: ", "")).trim();
+        if (title.length === 0) {
+          statusLine = "Cancelled.";
+        } else {
+          const created = runTodoAdd({ title, status: "todo", project: opts.project, root: opts.root });
+          statusLine = `Added #${created.id} [todo] ${created.title}`;
+        }
+      } catch (error) {
+        statusLine = error instanceof TodoError ? error.message : `Failed: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    } else if (key.str === "d") {
+      const task = columns[col]![row];
+      if (!task) break;
+      if (task.status === "done") {
+        statusLine = `#${task.id} is already done`;
+      } else {
+        runTodoMove({ id: task.id, status: "done" });
+        statusLine = `Done: #${task.id} ${task.title}`;
+      }
+    } else if (key.str === "m") {
+      const task = columns[col]![row];
+      if (!task) break;
+      statusLine = await moveTask(task);
+    } else if (key.str === "v") {
+      const task = columns[col]![row];
+      if (!task) break;
+      await showDetails(task);
+    } else if (key.str === "x") {
+      const task = columns[col]![row];
+      if (!task) break;
+      statusLine = await confirmAndDelete(task);
     }
   }
+}
+
+async function moveTask(task: TaskWithProject): Promise<string> {
+  const columns: string[] = TASK_STATUSES.filter((status) => status !== task.status);
+  const column = await selectList({
+    title: `Move #${task.id} "${task.title}" to:`,
+    items: columns,
+    renderItem: (status: string) => status,
+    filterable: false,
+  });
+  if (column === undefined) return "";
+  runTodoMove({ id: task.id, status: column });
+  return `Moved #${task.id} to ${column}`;
+}
+
+async function showDetails(task: TaskWithProject): Promise<void> {
+  const lines = [
+    `${CYAN}Task #${task.id}${RESET} - ${task.title}`,
+    `status: ${task.status} | priority: ${task.priority}`,
+    task.assignee.length > 0 ? `assignee: ${task.assignee}` : "",
+    task.links.length > 0 ? `links: ${task.links}` : "",
+    `project: ${task.project_name} | created: ${task.created_at.slice(0, 10)} | updated: ${task.updated_at.slice(0, 10)}`,
+  ].filter(Boolean);
+  process.stdout.write(`${CLEAR}\n${lines.join("\n")}\n`);
+  await pressAnyKey("Press any key to return to the board...");
+}
+
+async function confirmAndDelete(task: TaskWithProject): Promise<string> {
+  const confirmed = await selectList({
+    title: `Delete #${task.id} "${task.title}"?`,
+    items: ["No, keep it", "Yes, delete it"],
+    renderItem: (item) => item,
+    filterable: false,
+  });
+  if (confirmed === "Yes, delete it") {
+    runTodoRemove({ id: task.id });
+    return `${RED}Deleted #${task.id}${RESET}`;
+  }
+  return "";
 }
 
 async function runTaskAction(task: TaskWithProject): Promise<string> {
@@ -187,44 +265,14 @@ async function runTaskAction(task: TaskWithProject): Promise<string> {
     hint: "↑/↓ action - Enter run - Esc back to board",
   });
   if (action === undefined || action === "Back") return "";
-  if (action === "Move to another column") {
-    const columns: string[] = TASK_STATUSES.filter((status) => status !== task.status);
-    const column = await selectList({
-      title: `Move #${task.id} "${task.title}" to:`,
-      items: columns,
-      renderItem: (status: string) => status,
-      filterable: false,
-    });
-    if (column === undefined) return "";
-    runTodoMove({ id: task.id, status: column });
-    return `Moved #${task.id} to ${column}`;
-  }
+  if (action === "Move to another column") return moveTask(task);
   if (action === "Mark done") {
     runTodoMove({ id: task.id, status: "done" });
     return `Done: #${task.id} ${task.title}`;
   }
   if (action === "View details") {
-    const lines = [
-      `${CYAN}Task #${task.id}${RESET} - ${task.title}`,
-      `status: ${task.status} | priority: ${task.priority}`,
-      task.assignee.length > 0 ? `assignee: ${task.assignee}` : "",
-      task.links.length > 0 ? `links: ${task.links}` : "",
-      `project: ${task.project_name} | created: ${task.created_at.slice(0, 10)} | updated: ${task.updated_at.slice(0, 10)}`,
-    ].filter(Boolean);
-    process.stdout.write(`${CLEAR}\n${lines.join("\n")}\n`);
-    await pressAnyKey("Press any key to return to the board...");
+    await showDetails(task);
     return "";
   }
-  // Delete
-  const confirmed = await selectList({
-    title: `Delete #${task.id} "${task.title}"?`,
-    items: ["No, keep it", "Yes, delete it"],
-    renderItem: (item) => item,
-    filterable: false,
-  });
-  if (confirmed === "Yes, delete it") {
-    runTodoRemove({ id: task.id });
-    return `${RED}Deleted #${task.id}${RESET}`;
-  }
-  return "";
+  return confirmAndDelete(task);
 }
