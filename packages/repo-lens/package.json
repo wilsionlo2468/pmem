@@ -1,4 +1,5 @@
 {
+  "private": true,
   "name": "repo-lens",
   "version": "0.0.1",
   "description": "Spec-code drift gate for CI: fail only on new broken references between your docs and your code.",

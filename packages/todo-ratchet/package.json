@@ -1,4 +1,5 @@
 {
+  "private": true,
   "name": "todo-ratchet",
   "version": "0.0.1",
   "description": "TODO baseline gate for CI: fail only on new TODOs, never on the existing ones.",
