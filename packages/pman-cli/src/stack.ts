@@ -159,6 +159,10 @@ function parseGoMod(dir: string): ManifestInfo | undefined {
   for (const match of text.matchAll(/^\s*([A-Za-z0-9_./-]+)\s+v[0-9][^\s]*$/gm)) {
     dependencies.add(match[1]!);
   }
+  // single-line form: require github.com/x/y v1.9.0
+  for (const match of text.matchAll(/^require\s+([A-Za-z0-9_./-]+)\s+v[0-9][^\s]*\s*$/gm)) {
+    dependencies.add(match[1]!);
+  }
   return {
     file: "go.mod",
     language: "go",
@@ -169,16 +173,26 @@ function parseGoMod(dir: string): ManifestInfo | undefined {
   };
 }
 
+/** Slice a TOML section (header to the next [section] or EOF). */
+function tomlSection(text: string, header: string): string {
+  const start = text.search(new RegExp(`^\\[${header}\\]\\s*$`, "m"));
+  if (start === -1) return "";
+  const rest = text.slice(start);
+  const next = rest.slice(1).search(/^\[/m);
+  return next === -1 ? rest : rest.slice(0, next + 1);
+}
+
 function parseCargoToml(dir: string): ManifestInfo | undefined {
   const file = join(dir, "Cargo.toml");
   if (!existsSync(file)) return undefined;
   const text = readFileSync(file, "utf8");
-  const pkgBlock = text.match(/^\[package\]([\s\S]*?)(?=^\[|\s*$)/m)?.[1] ?? "";
+  const pkgBlock = tomlSection(text, "package");
   const name = pkgBlock.match(/^name\s*=\s*"([^"]+)"/m)?.[1];
   const version = pkgBlock.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
-  const depsBlock = text.match(/^\[dependencies\]([\s\S]*?)(?=^\[|\s*$)/m)?.[1] ?? "";
+  const depsBlock = tomlSection(text, "dependencies");
   const dependencies = [...depsBlock.matchAll(/^([A-Za-z0-9_-]+)\s*=/gm)]
     .map((match) => match[1]!)
+    .filter((dep) => dep !== "package")
     .sort();
   return {
     file: "Cargo.toml",

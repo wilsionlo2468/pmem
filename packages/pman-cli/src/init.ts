@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { openDb, getProjectByName, getRepoByPath, insertProject, upsertRepo, normalizePathKey } from "./db.js";
+import { openDb, getProjectByName, getRepoByPath, insertProject, upsertRepo, normalizePathKey, countRepos, deleteProject } from "./db.js";
 import { inspectGit } from "./git.js";
 import { templateFor, isValidDate } from "./template.js";
 import type { ProjectRow, RepoRow } from "./db.js";
@@ -74,7 +74,7 @@ export async function runInit(opts: InitOptions): Promise<InitOutcome> {
       project = insertProject(db, { name, description, start_date: startDate, status });
       projectCreated = true;
     }
-  } else {
+  } else if (opts.yes) {
     // non-interactive default: apply the template as-is
     const fields = templateFor(gitInfo, {
       description: opts.description,
@@ -83,8 +83,12 @@ export async function runInit(opts: InitOptions): Promise<InitOutcome> {
     });
     project = insertProject(db, fields);
     projectCreated = true;
+  } else {
+    throw new InitError("Refusing to run non-interactive init without --yes (template defaults would be applied silently).");
   }
 
+  // when the repo moves to another project, drop a source project left empty
+  const previousProjectId = existingRepo && moved ? existingRepo.project_id : undefined;
   const repo = upsertRepo(db, {
     pathKey: normalizePathKey(dir),
     name: gitInfo.suggestedName,
@@ -92,6 +96,9 @@ export async function runInit(opts: InitOptions): Promise<InitOutcome> {
     url: gitInfo.url,
     branch: gitInfo.branch,
   });
+  if (previousProjectId !== undefined && previousProjectId !== project.id && countRepos(db, previousProjectId) === 0) {
+    deleteProject(db, previousProjectId);
+  }
 
   return { project, repo, projectCreated, moved, updated: existingRepo !== undefined && !projectCreated };
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createRequire } from "node:module";
 import type { DatabaseSync } from "node:sqlite";
-import { openDb, DbVersionError } from "./db.js";
+import { openDb, DbVersionError, SqliteBusyError, isSqliteBusy } from "./db.js";
 import { resolveContext, NOT_REGISTERED_HINT } from "./context.js";
 import { runInit, InitError, type InitOptions } from "./init.js";
 import { writeUnregisteredHint } from "./ls.js";
@@ -43,13 +43,13 @@ import { runInsight, InsightError, formatInsightText } from "./insight.js";
 import { isInteractive, selectList, openInEditor, stripTemplateComments } from "./interactive.js";
 import { interactiveBoard } from "./todo-interactive.js";
 import { ScopeError } from "./scope.js";
-import { NOTE_KINDS, NOTE_SOURCES, getSpecById, getTaskById, getRuleById, type NoteKind, type NoteSource } from "./db.js";
+import { NOTE_KINDS, NOTE_SOURCES, getSpecById, getTaskById, getRuleById, getProjectByName, type NoteKind, type NoteSource } from "./db.js";
 import { canPrompt, confirm } from "./prompt.js";
 import { EXIT_CODES, type ExitCode } from "./exit-codes.js";
 
 class CliError extends Error {}
 
-const COMMANDS = ["init", "ls", "status", "show", "update", "rm", "note", "recall", "spec", "stack", "brief", "skill", "ui", "todo", "board", "rule", "rules", "setup", "insight"] as const;
+const COMMANDS = ["init", "ls", "status", "show", "update", "rm", "note", "recall", "spec", "stack", "brief", "skill", "ui", "todo", "board", "rule", "rules", "setup", "insight", "version", "help"] as const;
 type Command = (typeof COMMANDS)[number];
 
 interface Options {
@@ -413,6 +413,12 @@ function parseArgs(argv: readonly string[]): Options {
     }
   }
   if (pendingNoteAdd) opts.positional.unshift("add");
+  if (opts.all && opts.project !== undefined) {
+    throw new CliError("Use either --all or --project <name>, not both.");
+  }
+  if (opts.since !== undefined && Number.isNaN(Date.parse(opts.since))) {
+    throw new CliError(`Invalid --since "${opts.since}" (expected an ISO date or date-time)`);
+  }
   validatePositionals(opts);
   return opts;
 }
@@ -1084,6 +1090,14 @@ async function main(): Promise<ExitCode> {
     writeOut(getVersion());
     return EXIT_CODES.ok;
   }
+  if (opts.command === "help") {
+    writeOut(USAGE);
+    return EXIT_CODES.ok;
+  }
+  if (opts.command === "version") {
+    writeOut(getVersion());
+    return EXIT_CODES.ok;
+  }
 
   if (opts.command === undefined) {
     return defaultFlow(opts);
@@ -1134,6 +1148,10 @@ async function main(): Promise<ExitCode> {
   }
 
   if (opts.command === "update") {
+    if (opts.project !== undefined && getProjectByName(db, opts.project) === undefined) {
+      writeErr(`Unknown project: ${opts.project}`);
+      return EXIT_CODES.error;
+    }
     const result = await runUpdate(db, { project: opts.project });
     if (opts.json) {
       writeOut(JSON.stringify({ schemaVersion: 1, command: "update", ...result }, null, 2));
@@ -1144,6 +1162,10 @@ async function main(): Promise<ExitCode> {
   }
 
   if (opts.command === "rm") {
+    if (opts.project !== undefined && opts.positional[0] !== undefined) {
+      writeErr("rm takes either a repo name/path or --project <name>, not both (removing a project unregisters ALL its repos).");
+      return EXIT_CODES.error;
+    }
     const target = opts.project !== undefined ? undefined : opts.positional[0];
     let outcome: RmOutcome | "cancelled";
     try {
@@ -1442,8 +1464,17 @@ main().then(
     process.exitCode = code;
   },
   (error: unknown) => {
+    if (error instanceof DbVersionError || error instanceof SqliteBusyError) {
+      writeErr(`pman: ${error.message}`);
+      process.exitCode = EXIT_CODES.error;
+      return;
+    }
+    if (isSqliteBusy(error)) {
+      writeErr("pman: database is busy: another pman process is writing (retry in a moment).");
+      process.exitCode = EXIT_CODES.error;
+      return;
+    }
     if (
-      error instanceof DbVersionError ||
       error instanceof InitError ||
       error instanceof NoteError ||
       error instanceof RecallError ||

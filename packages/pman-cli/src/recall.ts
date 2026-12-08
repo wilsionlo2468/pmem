@@ -37,10 +37,15 @@ export function buildFtsQuery(raw: string): string {
   return terms.length > 0 ? terms.join(" AND ") : "";
 }
 
+/** CJK characters: unicode61 keeps contiguous CJK as one token, so prefix
+ * matching misses substrings. Queries containing CJK go through LIKE. */
+const CJK_RE = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/;
+
 /**
  * Recall notes. With a query: full-text search (LIKE fallback when the FTS
- * expression fails). Without: the most recent notes. Scope defaults to the
- * current project context; --all widens to every project.
+ * expression fails, or when the query contains CJK where FTS prefix matching
+ * cannot do substring hits). Without: the most recent notes. Scope defaults
+ * to the current project context; --all widens to every project.
  */
 export function runRecall(opts: RecallOptions): RecallResult {
   const db = openDb();
@@ -73,7 +78,7 @@ export function runRecall(opts: RecallOptions): RecallResult {
 
   const query = opts.query?.trim();
   let notes: NoteWithProject[];
-  if (query !== undefined && query.length > 0) {
+  if (query !== undefined && query.length > 0 && !CJK_RE.test(query)) {
     const match = buildFtsQuery(query);
     try {
       notes = searchNotes(db, match, filter);
@@ -83,6 +88,11 @@ export function runRecall(opts: RecallOptions): RecallResult {
         query.toLowerCase().split(/\s+/).every((term) => note.text.toLowerCase().includes(term)),
       );
     }
+  } else if (query !== undefined && query.length > 0) {
+    // CJK (or FTS-unsafe) query: substring matching over all notes in scope
+    notes = listNotes(db, { ...filter }).filter((note) =>
+      query.toLowerCase().split(/\s+/).every((term) => note.text.toLowerCase().includes(term)),
+    );
   } else {
     notes = listNotes(db, filter);
   }

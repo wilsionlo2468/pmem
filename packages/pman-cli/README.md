@@ -80,7 +80,7 @@ pman brief --json                                 # deterministic machine output
 | `pman spec check` | Verify every spec in scope against its registered hash. Report only by default; add `--ci` for a gate: deterministic output, exit 2 on any drift. |
 | `pman spec ls [query]` | List registered specs with staleness status (`ok` / `changed` / `missing`). |
 | `pman board` | Text kanban: **interactive picker in terminals** (same as bare `pman todo`); non-interactive: side-by-side `backlog \| todo \| doing \| done`, priority-sorted; `--json` gives columns with counts. |
-| `pman ui` | Read-only web dashboard (localhost): project sidebar, repos, specs with drift badges, stack overview, notes timeline with kind filters. `--port` (default 7800, `0` = free port), `--no-open` for headless. JSON API mirrors CLI reports. |
+| `pman ui` | Read-only web dashboard (localhost): project sidebar, repos, specs with drift badges, stack overview, notes timeline with kind filters. `--port` (default 7800, `0` = free port), `--no-open` for headless. JSON API: `/api/projects`, `/api/brief?project=`, `/api/notes?project=` (schemaVersion 1). |
 | `pman stack` | Tech stack overview per repo from manifests (`package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`): languages, frameworks, package managers (from lockfiles). Best-effort and read-only; never stored. |
 
 ### Agent integration

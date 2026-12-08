@@ -1,4 +1,4 @@
-﻿import { mkdtemp, mkdir, rm, writeFile, readFile, access } from "node:fs/promises";
+﻿import { mkdtemp, mkdir, rm, writeFile, readFile, access, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
@@ -250,9 +250,8 @@ describe("pman cli", () => {
     const list = JSON.parse((await pman(["ls", "--json"])).stdout) as {
       projects: { name: string; repos: { name: string }[] }[];
     };
-    expect(list.projects.map((project) => project.name).sort()).toEqual(["delta", "elsewhere"]);
+    expect(list.projects.map((project) => project.name).sort()).toEqual(["elsewhere"]);
     expect(list.projects.find((project) => project.name === "elsewhere")!.repos).toHaveLength(1);
-    expect(list.projects.find((project) => project.name === "delta")!.repos).toHaveLength(0);
   });
 
   test("status in an unregistered directory exits 1 with hint", async () => {
@@ -1159,5 +1158,142 @@ describe("pman v0.9: ls live status, insight, quick capture", () => {
     expect(text.exitCode).toBe(0);
     expect(text.stdout).toContain("Needs attention");
     expect(text.stdout).toContain("[stuck]");
+  });
+});
+
+describe("pman 0.1.1 QA regressions", () => {
+  test("rm rejects repo+--project together (P0)", async () => {
+    const dir = await makeRepo("rmguard");
+    await pman(["init", "--yes"], dir);
+    const second = await makeRepo("rmguard2");
+    await pman(["init", "--project", "rmguard", "--yes"], second);
+    const bad = await pman(["rm", "rmguard2", "--project", "rmguard", "--yes"], dir);
+    expect(bad.exitCode).toBe(2);
+    expect(bad.stderr).toContain("not both");
+    const list = JSON.parse((await pman(["ls", "--json"], dir)).stdout) as {
+      projects: { name: string; repos: { name: string }[] }[];
+    };
+    const project = list.projects.find((p) => p.name === "rmguard")!;
+    expect(project.repos).toHaveLength(2);
+  });
+
+  test("spec ls/check --all aggregates every project (P1)", async () => {
+    const a = await makeRepo("specalla");
+    await mkdir(join(a, "docs"), { recursive: true });
+    await writeFile(join(a, "docs", "a.md"), "# Spec A\n", "utf8");
+    await pman(["init", "--yes"], a);
+    await pman(["spec", "add", "docs/a.md"], a);
+    const b = await makeRepo("specallb");
+    await mkdir(join(b, "docs"), { recursive: true });
+    await writeFile(join(b, "docs", "b.md"), "# Spec B\n", "utf8");
+    await pman(["init", "--project", "specalla", "--yes"], b);
+    await pman(["spec", "add", "docs/b.md"], b);
+
+    const all = JSON.parse((await pman(["spec", "ls", "--all", "--json"], b)).stdout) as {
+      summary: { count: number };
+    };
+    expect(all.summary.count).toBe(2);
+    const check = JSON.parse((await pman(["spec", "check", "--all", "--ci", "--json"], b)).stdout) as {
+      results: { status: string }[];
+      summary: { total: number };
+    };
+    expect(check.summary.total).toBe(2);
+    expect(check.results.every((entry) => entry.status === "ok")).toBe(true);
+  });
+
+  test("--all + --project conflict, invalid --since, version/help aliases", async () => {
+    const dir = await makeRepo("conflict");
+    const conflict = await pman(["recall", "--all", "--project", "whatever"], dir);
+    expect(conflict.exitCode).toBe(2);
+    expect(conflict.stderr).toContain("not both");
+    const since = await pman(["recall", "--since", "notadate"], dir);
+    expect(since.exitCode).toBe(2);
+    expect(since.stderr).toContain("Invalid --since");
+    const version = await pman(["version"], dir);
+    expect(version.exitCode).toBe(0);
+    expect(version.stdout).toMatch(/^\d+\.\d+\.\d+/);
+    const help = await pman(["help"], dir);
+    expect(help.exitCode).toBe(0);
+    expect(help.stdout).toContain("Usage:");
+  });
+
+  test("init without --yes outside a terminal refuses (P3)", async () => {
+    const dir = await makeRepo("strictinit");
+    const result = await pman(["init"], dir);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("--yes");
+    const list = await pman(["ls", "--json"], dir);
+    const report = JSON.parse(list.stdout) as { projects: { name: string }[] };
+    expect(report.projects.map((p) => p.name)).not.toContain("strictinit");
+  });
+
+  test("moving the only repo empties and removes the source project (P3)", async () => {
+    const dir = await makeRepo("mover");
+    await pman(["init", "--yes"], dir);
+    await pman(["init", "--project", "mover2", "--yes"], dir);
+    const list = JSON.parse((await pman(["ls", "--json"], dir)).stdout) as {
+      projects: { name: string }[];
+    };
+    const names = list.projects.map((p) => p.name);
+    expect(names).toContain("mover2");
+    expect(names).not.toContain("mover");
+  });
+
+  test("spec add refuses a symlink escaping the repo (P3)", async () => {
+    if (process.platform !== "win32") {
+      const dir = await makeRepo("symspec");
+      await pman(["init", "--yes"], dir);
+      const outside = join(work, "outside-secret.md");
+      await writeFile(outside, "# Outside\n", "utf8");
+      await symlink(outside, join(dir, "link.md"));
+      const result = await pman(["spec", "add", "link.md"], dir);
+      expect(result.exitCode).toBe(2);
+      expect(result.stderr).toContain("symlink refused");
+    }
+  });
+
+  test("update --project ghost exits 2 (P3)", async () => {
+    const dir = await makeRepo("upghost");
+    await pman(["init", "--yes"], dir);
+    const result = await pman(["update", "--project", "ghost"], dir);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("Unknown project: ghost");
+  });
+
+  test("cargo and single-line go manifests parse (P2)", async () => {
+    const dir = await makeRepo("rusty");
+    await writeFile(
+      join(dir, "Cargo.toml"),
+      '[package]\nname = "rusty-app"\nversion = "0.3.0"\n\n[dependencies]\naxum = "0.7"\ntokio = { version = "1", features = ["full"] }\n\n[dev-dependencies]\ncargo-nextest = "0.9"\n',
+      "utf8",
+    );
+    await pman(["init", "--yes"], dir);
+    const stack = await pman(["stack", "--json"], dir);
+    const report = JSON.parse(stack.stdout) as {
+      repos: { manifests: { name?: string; version?: string; dependencies: string[] }[] }[];
+    };
+    const manifest = report.repos[0]!.manifests[0]!;
+    expect(manifest.name).toBe("rusty-app");
+    expect(manifest.version).toBe("0.3.0");
+    expect(manifest.dependencies).toEqual(["axum", "tokio"]);
+
+    const goDir = await makeRepo("gosingle");
+    await writeFile(join(goDir, "go.mod"), "module example.com/gosingle\n\ngo 1.22\n\nrequire github.com/gin-gonic/gin v1.9.0\n", "utf8");
+    await pman(["init", "--project", "rusty", "--yes"], goDir);
+    const goStack = JSON.parse((await pman(["stack", "--json"], goDir)).stdout) as {
+      summary: { frameworks: string[] };
+    };
+    expect(goStack.summary.frameworks).toContain("gin");
+  });
+
+  test("CJK substring recall works (P2)", async () => {
+    const dir = await makeRepo("cjkrepo");
+    await pman(["init", "--yes"], dir);
+    await pman(["n", "決定:使用 SQLite 作為儲存層"], dir);
+    const hit = await pman(["recall", "儲存"], dir);
+    expect(hit.exitCode).toBe(0);
+    expect(hit.stdout).toContain("SQLite");
+    const miss = await pman(["recall", "不存在嘅字"], dir);
+    expect(miss.stdout).toContain("0 note(s)");
   });
 });

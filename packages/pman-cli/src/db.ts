@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createRequire } from "node:module";
@@ -184,9 +184,20 @@ export function openDb(path?: string): DatabaseSync {
   mkdirSync(join(dbPath, ".."), { recursive: true });
   const db = new DatabaseSyncCtor(dbPath);
   db.exec("PRAGMA journal_mode = WAL;");
+  // concurrent writers (agents, CI, widgets): wait instead of failing fast
+  db.exec("PRAGMA busy_timeout = 5000;");
   db.exec("PRAGMA foreign_keys = ON;");
   migrate(db);
   return db;
+}
+
+/** Resolve symlinks to a comparable absolute path; falls back on failure. */
+export function realpathSafe(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
 }
 
 export class DbVersionError extends Error {
@@ -196,6 +207,19 @@ export class DbVersionError extends Error {
     );
     this.name = "DbVersionError";
   }
+}
+
+/** Thrown after busy_timeout expires: another writer holds the database. */
+export class SqliteBusyError extends Error {
+  constructor() {
+    super("Database is busy: another pman process is writing (retry in a moment).");
+    this.name = "SqliteBusyError";
+  }
+}
+
+export function isSqliteBusy(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes("SQLITE_BUSY") || message.includes("database is locked");
 }
 
 function migrate(db: DatabaseSync): void {
@@ -384,6 +408,17 @@ export function listSpecsByProject(db: DatabaseSync, projectId: number): SpecWit
        WHERE s.project_id = ? ORDER BY r.name, s.path`,
     )
     .all(projectId) as unknown as SpecWithRepo[];
+}
+
+/** Every registered spec across all projects (--all scope). */
+export function listAllSpecs(db: DatabaseSync): SpecWithRepo[] {
+  return db
+    .prepare(
+      `SELECT s.*, r.name AS repo_name, r.path AS repo_path, p.name AS project_name
+       FROM specs s JOIN repos r ON r.id = s.repo_id JOIN projects p ON p.id = s.project_id
+       ORDER BY p.name, r.name, s.path`,
+    )
+    .all() as unknown as SpecWithRepo[];
 }
 
 export function deleteSpec(db: DatabaseSync, id: number): boolean {

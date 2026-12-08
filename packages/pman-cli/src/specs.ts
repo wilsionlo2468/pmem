@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
-import { basename, dirname, extname, relative, resolve } from "node:path";
+import { readFileSync, statSync } from "node:fs";import { basename, dirname, extname, relative, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
   openDb,
@@ -8,7 +7,9 @@ import {
   deleteSpec,
   getSpecById,
   listSpecsByProject,
+  listAllSpecs,
   upsertSpec,
+  realpathSafe,
   type SpecWithRepo,
 } from "./db.js";
 import { ScopeError, resolveScope } from "./scope.js";
@@ -92,6 +93,11 @@ export function runSpecAdd(opts: SpecAddOptions): SpecAddEntry[] {
         `No registered repo contains ${rawPath}. Run \`pman init\` in the repo first, or pass --project after registering it.`,
       );
     }
+    // a symlink pointing outside the repo must not be registered
+    const relReal = relative(realpathSafe(repo.path), realpathSafe(abs)).split("\\").join("/");
+    if (relReal.startsWith("..")) {
+      throw new SpecError(`${rawPath} resolves outside its registered repo (symlink refused)`);
+    }
     const rel = relative(repo.path, abs).split("\\").join("/");
     if (rel.startsWith("..")) throw new SpecError(`${rawPath} is outside its registered repo root`);
     const content = readFileSync(abs);
@@ -155,7 +161,7 @@ export interface SpecListResult {
 export function runSpecList(opts: SpecScopeOptions & { query?: string }): SpecListResult {
   const db = openDb();
   const scope = resolveScope(db, opts);
-  const rows = scope.projectId !== undefined ? listSpecsByProject(db, scope.projectId) : [];
+  const rows = scope.all ? listAllSpecs(db) : scope.projectId !== undefined ? listSpecsByProject(db, scope.projectId) : [];
   let entries = computeSpecStatuses(rows);
   if (opts.query !== undefined && opts.query.length > 0) {
     const q = opts.query.toLowerCase();
