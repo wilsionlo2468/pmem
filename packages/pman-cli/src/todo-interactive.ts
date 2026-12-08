@@ -135,11 +135,12 @@ export async function interactiveBoard(opts: BoardOptions): Promise<void> {
       process.stdout.write(CLEAR);
       return;
     }
+    const isEnter = key.name === "enter" || key.name === "return";
     if (filterMode) {
       if (key.name === "escape") {
         query = "";
         filterMode = false;
-      } else if (key.name === "return" || key.name === "enter") {
+      } else if (isEnter) {
         filterMode = false;
         row = 0;
       } else if (key.name === "backspace" || key.name === "delete") {
@@ -150,38 +151,28 @@ export async function interactiveBoard(opts: BoardOptions): Promise<void> {
       }
       continue;
     }
-    switch (key.name) {
-      case "left":
-        col = Math.max(col - 1, 0);
-        row = 0;
-        break;
-      case "right":
-        col = Math.min(col + 1, TASK_STATUSES.length - 1);
-        row = 0;
-        break;
-      case "up":
-        row = Math.max(row - 1, 0);
-        break;
-      case "down":
-        row = Math.min(row + 1, Math.max(columns[col]!.length - 1, 0));
-        break;
-      case "enter": {
-        const task = columns[col]![row];
-        if (!task) break;
-        statusLine = await runTaskAction(task);
-        break;
-      }
-      case "escape":
-        process.stdout.write(CLEAR);
-        return;
-      default:
-        if (key.str === "/") {
-          filterMode = true;
-        } else if (key.str === "q") {
-          process.stdout.write(CLEAR);
-          return;
-        }
-        break;
+    if (isEnter) {
+      const task = columns[col]![row];
+      if (!task) break;
+      statusLine = await runTaskAction(task);
+    } else if (key.name === "left") {
+      col = Math.max(col - 1, 0);
+      row = 0;
+    } else if (key.name === "right") {
+      col = Math.min(col + 1, TASK_STATUSES.length - 1);
+      row = 0;
+    } else if (key.name === "up") {
+      row = Math.max(row - 1, 0);
+    } else if (key.name === "down") {
+      row = Math.min(row + 1, Math.max(columns[col]!.length - 1, 0));
+    } else if (key.name === "escape") {
+      process.stdout.write(CLEAR);
+      return;
+    } else if (key.str === "/") {
+      filterMode = true;
+    } else if (key.str === "q") {
+      process.stdout.write(CLEAR);
+      return;
     }
   }
 }
