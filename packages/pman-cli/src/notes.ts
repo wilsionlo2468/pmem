@@ -1,4 +1,4 @@
-import { openDb, getRepoByPath, getProjectByName, insertProject, insertNote, getNoteById, deleteNote, NOTE_KINDS, NOTE_SOURCES, type NoteKind, type NoteSource, type NoteWithProject, type ProjectRow } from "./db.js";
+import { openDb, withBusyRetry, getRepoByPath, getProjectByName, insertProject, insertNote, getNoteById, deleteNote, NOTE_KINDS, NOTE_SOURCES, type NoteKind, type NoteSource, type NoteWithProject, type ProjectRow } from "./db.js";
 import { resolve } from "node:path";
 
 export type { NoteWithProject };
@@ -42,7 +42,7 @@ export function normalizeTags(raw?: string): string[] {
 }
 
 /** Record a memory note against a project (context-resolved or explicit). */
-export function runNoteAdd(opts: NoteAddOptions): NoteWithProject {
+export async function runNoteAdd(opts: NoteAddOptions): Promise<NoteWithProject> {
   const db = openDb();
   const kind = (opts.kind ?? "decision") as NoteKind;
   if (!(NOTE_KINDS as readonly string[]).includes(kind)) {
@@ -75,14 +75,16 @@ export function runNoteAdd(opts: NoteAddOptions): NoteWithProject {
   }
 
   const tags = normalizeTags(opts.tags).join(",");
-  const note = insertNote(db, {
-    projectId: project.id,
-    repoId,
-    kind,
-    text,
-    tags,
-    source,
-  });
+  const note = await withBusyRetry(() =>
+    insertNote(db, {
+      projectId: project.id,
+      repoId,
+      kind,
+      text,
+      tags,
+      source,
+    }),
+  );
   const full = getNoteById(db, note.id);
   if (!full) throw new NoteError("Note vanished after insert");
   return full;

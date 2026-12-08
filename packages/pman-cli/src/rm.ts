@@ -20,7 +20,7 @@ export class RmError extends Error {}
 
 export interface RmOutcome {
   kind: "repo" | "project";
-  repo?: { name: string; path: string; project: string };
+  repo?: { name: string; path: string; project: string; projectId: number };
   project?: { name: string; repoCount: number };
 }
 
@@ -62,6 +62,6 @@ export function runRm(opts: RmOptions): RmOutcome {
   deleteRepo(db, match.id);
   return {
     kind: "repo",
-    repo: { name: match.name, path: match.path, project: project?.name ?? "?" },
+    repo: { name: match.name, path: match.path, project: project?.name ?? "?", projectId: match.project_id },
   };
 }

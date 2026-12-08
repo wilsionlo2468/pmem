@@ -185,7 +185,7 @@ export function openDb(path?: string): DatabaseSync {
   const db = new DatabaseSyncCtor(dbPath);
   db.exec("PRAGMA journal_mode = WAL;");
   // concurrent writers (agents, CI, widgets): wait instead of failing fast
-  db.exec("PRAGMA busy_timeout = 5000;");
+  db.exec("PRAGMA busy_timeout = 15000;");
   db.exec("PRAGMA foreign_keys = ON;");
   migrate(db);
   return db;
@@ -220,6 +220,17 @@ export class SqliteBusyError extends Error {
 export function isSqliteBusy(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return message.includes("SQLITE_BUSY") || message.includes("database is locked");
+}
+
+/** Run a write once, then retry a single time after a short pause on BUSY. */
+export async function withBusyRetry<T>(operation: () => T): Promise<T> {
+  try {
+    return operation();
+  } catch (error) {
+    if (!isSqliteBusy(error)) throw error;
+    await new Promise((resolveSleep) => setTimeout(resolveSleep, 250));
+    return operation();
+  }
 }
 
 function migrate(db: DatabaseSync): void {

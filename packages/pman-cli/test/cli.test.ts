@@ -1297,3 +1297,44 @@ describe("pman 0.1.1 QA regressions", () => {
     expect(miss.stdout).toContain("0 note(s)");
   });
 });
+
+describe("pman 0.1.2 regressions", () => {
+  test("todo add --links stores linked ids (round 2 QA)", async () => {
+    const dir = await makeRepo("linksrepo");
+    await pman(["init", "--yes"], dir);
+    await pman(["todo", "add", "First"], dir);
+    await pman(["todo", "add", "Second"], dir);
+    const result = JSON.parse((await pman(["todo", "add", "Follow up", "--links", "1,2", "--json"], dir)).stdout) as {
+      task: { id: number; links: string };
+    };
+    expect(result.task.links).toBe("1,2");
+    const list = JSON.parse((await pman(["todo", "ls", "--json"], dir)).stdout) as {
+      tasks: { id: number; links: string }[];
+    };
+    expect(list.tasks.find((task) => task.id === result.task.id)!.links).toBe("1,2");
+    const listing = await pman(["todo", "ls"], dir);
+    expect(listing.stdout).toContain("(links: 1,2)");
+  });
+
+  test("rm keeps projects with recorded state; drops empty shells (round 2 QA)", async () => {
+    const dir = await makeRepo("rmkeep");
+    await pman(["init", "--yes"], dir);
+    await pman(["note", "add", "reason to stay"], dir);
+    const removed = await pman(["rm", "rmkeep", "--yes"], dir);
+    expect(removed.exitCode).toBe(0);
+    const list = JSON.parse((await pman(["ls", "--json"], dir)).stdout) as {
+      projects: { name: string; repos: unknown[] }[];
+    };
+    expect(list.projects.map((p) => p.name)).toContain("rmkeep");
+
+    const shell = await makeRepo("rmshell");
+    await pman(["init", "--yes"], shell);
+    const dropped = await pman(["rm", "rmshell", "--yes"], shell);
+    expect(dropped.exitCode).toBe(0);
+    expect(dropped.stderr).toContain("had nothing left");
+    const after = JSON.parse((await pman(["ls", "--json"], shell)).stdout) as {
+      projects: { name: string }[];
+    };
+    expect(after.projects.map((p) => p.name)).not.toContain("rmshell");
+  });
+});

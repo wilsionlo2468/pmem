@@ -43,7 +43,7 @@ import { runInsight, InsightError, formatInsightText } from "./insight.js";
 import { isInteractive, selectList, openInEditor, stripTemplateComments } from "./interactive.js";
 import { interactiveBoard } from "./todo-interactive.js";
 import { ScopeError } from "./scope.js";
-import { NOTE_KINDS, NOTE_SOURCES, getSpecById, getTaskById, getRuleById, getProjectByName, type NoteKind, type NoteSource } from "./db.js";
+import { NOTE_KINDS, NOTE_SOURCES, getSpecById, getTaskById, getRuleById, getProjectByName, countRepos, countNotesByProject, listTasksByProject, listSpecsByProject, listRulesByProject, deleteProject, type NoteKind, type NoteSource } from "./db.js";
 import { canPrompt, confirm } from "./prompt.js";
 import { EXIT_CODES, type ExitCode } from "./exit-codes.js";
 
@@ -72,6 +72,7 @@ interface Options {
   noOpen: boolean;
   priority?: string;
   assignee?: string;
+  links?: string;
   all: boolean;
   positional: string[];
   yes: boolean;
@@ -361,6 +362,9 @@ function parseArgs(argv: readonly string[]): Options {
         break;
       case "--assignee":
         opts.assignee = valueOf("--assignee");
+        break;
+      case "--links":
+        opts.links = valueOf("--links");
         break;
       case "--root":
         opts.root = valueOf("--root");
@@ -670,7 +674,7 @@ async function noteFlow(db: DatabaseSync, opts: Options): Promise<ExitCode> {
         }
         kind = picked as NoteKind;
       }
-      const created = runNoteAdd({
+      const created = await runNoteAdd({
         text: edited,
         kind,
         tags: opts.tags,
@@ -685,7 +689,7 @@ async function noteFlow(db: DatabaseSync, opts: Options): Promise<ExitCode> {
       }
       return EXIT_CODES.ok;
     }
-    const note = runNoteAdd({
+    const note = await runNoteAdd({
       text: opts.positional.slice(1).join(" "),
       kind: opts.kind,
       tags: opts.tags,
@@ -923,6 +927,7 @@ async function todoFlow(db: DatabaseSync, opts: Options): Promise<ExitCode> {
       status: opts.status,
       priority: opts.priority,
       assignee: opts.assignee,
+      links: opts.links,
       project: opts.project,
       root: opts.root,
     });
@@ -1182,6 +1187,22 @@ async function main(): Promise<ExitCode> {
       return EXIT_CODES.ok;
     }
     writeRmOutcome(outcome, opts.json);
+    // keep `ls` clean: a project left with no repos and no recorded state
+    // (notes/tasks/specs/rules) is an empty shell - drop it, consistent
+    // with the move path in init.
+    if (outcome.kind === "repo" && outcome.repo) {
+      const projectId = outcome.repo.projectId;
+      if (
+        countRepos(db, projectId) === 0 &&
+        countNotesByProject(db, projectId) === 0 &&
+        listTasksByProject(db, projectId).length === 0 &&
+        listSpecsByProject(db, projectId).length === 0 &&
+        listRulesByProject(db, projectId).length === 0
+      ) {
+        deleteProject(db, projectId);
+        if (!opts.json) writeErr(`Project ${outcome.repo.project} had nothing left and was removed.`);
+      }
+    }
     return EXIT_CODES.ok;
   }
 
