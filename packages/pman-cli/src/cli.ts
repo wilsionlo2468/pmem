@@ -38,6 +38,8 @@ import {
 } from "./todos.js";
 import { runRuleAdd, runRuleList, runRuleRemove, runRulesExport, RuleError, formatRuleListText } from "./rules.js";
 import { runSetup, SetupError, formatSetupText } from "./setup.js";
+import { isInteractive, selectList, openInEditor, stripTemplateComments } from "./interactive.js";
+import { interactiveBoard } from "./todo-interactive.js";
 import { ScopeError } from "./scope.js";
 import { NOTE_KINDS, NOTE_SOURCES, getSpecById, getTaskById, getRuleById, type NoteKind, type NoteSource } from "./db.js";
 import { canPrompt, confirm } from "./prompt.js";
@@ -117,11 +119,16 @@ Session opener:
          for cross-project recall.
 
 Write back (during a session):
-  note add <text> [--kind K] [--tags a,b] [--source S]
+  note add [<text>] [--kind K] [--tags a,b] [--source S]
          Record a project memory: decision (default), fact, event, or say.
-         Project is resolved from the current directory, or --project.
+         Without text in a terminal: opens $EDITOR with a template, then a
+         kind picker (git-commit style). Non-interactive requires <text>.
   note rm <id>
          Delete a note by id (confirmation / --yes like rm).
+  todo (interactive)
+         In a terminal with no subcommand: opens the interactive board -
+         type-to-filter, arrows to pick a task, then move / done / delete /
+         details. Non-interactive requires a subcommand.
   todo add <title> [--status S] [--priority P] [--assignee A]
          Create a task for the context project. Status: backlog | todo
          (default) | doing | done. Priority: low | normal | high (default).
@@ -147,7 +154,8 @@ Guardrails:
   spec ls [query]
          List registered specs with staleness status (ok / changed / missing).
   board [--project P | --all]
-         Text kanban: side-by-side backlog | todo | doing | done columns,
+         Kanban: in a terminal the interactive picker (same as bare todo);
+         non-interactive: side-by-side backlog | todo | doing | done,
          priority-sorted. --json gives columns with counts.
 
 Visualize:
@@ -409,7 +417,7 @@ function validatePositionals(opts: Options): void {
       if (sub !== "add" && sub !== "rm") {
         throw new CliError(`Unknown note subcommand: ${sub ?? "(none)"} (expected: add, rm)`);
       }
-      if (sub === "add" && pos.length < 2) throw new CliError("Missing note text (usage: pman note add <text>)");
+      if (sub === "add" && pos.length < 1) throw new CliError("Missing note text (usage: pman note add <text>)");
       if (sub === "rm" && pos.length !== 2) throw new CliError("Missing note id (usage: pman note rm <id>)");
       break;
     }
@@ -445,8 +453,8 @@ function validatePositionals(opts: Options): void {
       break;
     case "todo": {
       const sub = pos[0];
-      if (sub !== "add" && sub !== "ls" && sub !== "mv" && sub !== "done" && sub !== "rm") {
-        throw new CliError(`Unknown todo subcommand: ${sub ?? "(none)"} (expected: add, ls, mv, done, rm)`);
+      if (sub !== undefined && sub !== "add" && sub !== "ls" && sub !== "mv" && sub !== "done" && sub !== "rm") {
+        throw new CliError(`Unknown todo subcommand: ${sub} (expected: add, ls, mv, done, rm)`);
       }
       if (sub === "add" && pos.length < 2) throw new CliError("Missing task title (usage: pman todo add <title>)");
       if (sub === "ls" && pos.length > 2) throw new CliError(`Unexpected argument: ${pos[2]}`);
@@ -598,6 +606,50 @@ function toNoteJson(note: NoteWithProject): Record<string, unknown> {
 async function noteFlow(db: DatabaseSync, opts: Options): Promise<ExitCode> {
   const sub = opts.positional[0];
   if (sub === "add") {
+    let text = opts.positional.slice(1).join(" ").trim();
+    if (text.length === 0 && canPrompt() && !opts.json) {
+      // Interactive: open the editor with a template, then pick the kind
+      const template = [
+        "# pman note",
+        "# Lines starting with # are ignored.",
+        "# Save and close to record; an empty note cancels.",
+        "",
+      ].join("\n");
+      const edited = stripTemplateComments(openInEditor(template) ?? "");
+      if (edited.length === 0) {
+        writeOut("Cancelled.");
+        return EXIT_CODES.ok;
+      }
+      let kind = opts.kind;
+      if (!kind) {
+        const picked = await selectList({
+          title: "Note kind:",
+          items: NOTE_KINDS as unknown as string[],
+          renderItem: (item) => item,
+          filterable: false,
+          hint: "Enter select - Esc cancel",
+        });
+        if (picked === undefined) {
+          writeOut("Cancelled.");
+          return EXIT_CODES.ok;
+        }
+        kind = picked as NoteKind;
+      }
+      const created = runNoteAdd({
+        text: edited,
+        kind,
+        tags: opts.tags,
+        source: opts.source,
+        project: opts.project,
+        root: opts.root,
+      });
+      if (opts.json) {
+        writeOut(JSON.stringify({ schemaVersion: 1, command: "note-add", note: toNoteJson(created) }, null, 2));
+      } else {
+        writeOut(formatNoteAdded(created));
+      }
+      return EXIT_CODES.ok;
+    }
     const note = runNoteAdd({
       text: opts.positional.slice(1).join(" "),
       kind: opts.kind,
@@ -814,6 +866,22 @@ type TaskWithProjectJson = import("./db.js").TaskWithProject;
 
 async function todoFlow(db: DatabaseSync, opts: Options): Promise<ExitCode> {
   const sub = opts.positional[0];
+  if (sub === undefined) {
+    // Interactive board (Backlog.md-style): pick a task, pick an action
+    if (isInteractive() && !opts.json) {
+      try {
+        await interactiveBoard({ project: opts.project, all: opts.all, root: opts.root });
+        return EXIT_CODES.ok;
+      } catch (error) {
+        if (error instanceof TodoError) {
+          writeErr(error.message);
+          return EXIT_CODES.error;
+        }
+        throw error;
+      }
+    }
+    throw new CliError("Missing todo subcommand (usage: pman todo add|ls|mv|done|rm; or run interactively in a terminal)");
+  }
   if (sub === "add") {
     const task = runTodoAdd({
       title: opts.positional.slice(1).join(" "),
@@ -1213,6 +1281,10 @@ async function main(): Promise<ExitCode> {
 
   if (opts.command === "board") {
     try {
+      if (isInteractive() && !opts.json) {
+        await interactiveBoard({ project: opts.project, all: opts.all, root: opts.root });
+        return EXIT_CODES.ok;
+      }
       const result = runTodoList({ project: opts.project, all: opts.all, root: opts.root, status: "all" });
       if (opts.json) {
         const columns = (["backlog", "todo", "doing", "done"] as const).map((status) => {

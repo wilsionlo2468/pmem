@@ -918,6 +918,19 @@ describe("pman todo + board (v0.6)", () => {
     expect(json.summary.total).toBe(2);
   });
 
+  test("bare todo / board: non-TTY falls back to usage error; board stays static", async () => {
+    const dir = await makeTaskRepo("tasktty");
+    const bare = await pman(["todo"], dir);
+    expect(bare.exitCode).toBe(2);
+    expect(bare.stderr).toContain("Missing todo subcommand");
+    const board = await pman(["board"], dir);
+    expect(board.exitCode).toBe(0);
+    expect(board.stdout).toContain("Board for project tasktty");
+    const note = await pman(["note", "add"], dir);
+    expect(note.exitCode).toBe(2);
+    expect(note.stderr).toContain("Note text must not be empty");
+  });
+
   test("brief surfaces open work and rules count", async () => {
     const dir = await makeTaskRepo("briefwork");
     await pman(["todo", "add", "In flight item", "--status", "doing"], dir);

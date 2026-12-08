@@ -61,8 +61,9 @@ pman brief --json                                 # deterministic machine output
 
 | Command | Description |
 |---|---|
-| `pman note add <text>` | Record a project memory: `--kind decision` (default) / `fact` / `event` / `say`, `--tags a,b`, `--source human/agent/cli`. |
+| `pman note add` | Record a project memory: `--kind decision` (default) / `fact` / `event` / `say`, `--tags a,b`, `--source human/agent/cli`. **In a terminal without text:** opens `$EDITOR` with a template (git-commit style) then a kind picker. |
 | `pman note rm <id>` | Delete a note by id (confirmation / `--yes`). |
+| `pman todo` | **Interactive board** (terminal): type-to-filter, arrows pick a task, then move / done / delete / details; repaints after every action. Backlog.md-style. |
 | `pman todo add <title>` | Create a task (`--status backlog/todo/doing/done`, `--priority low/normal/high`, `--assignee`, `--links`). |
 | `pman todo ls [query]` | List tasks, priority first; `--status` filters one column or `all` (default). |
 | `pman todo mv <id> <status>` / `todo done <id>` | Move a task between columns / complete it. |
@@ -77,7 +78,7 @@ pman brief --json                                 # deterministic machine output
 |---|---|
 | `pman spec check` | Verify every spec in scope against its registered hash. Report only by default; add `--ci` for a gate: deterministic output, exit 2 on any drift. |
 | `pman spec ls [query]` | List registered specs with staleness status (`ok` / `changed` / `missing`). |
-| `pman board` | Text kanban: side-by-side `backlog \| todo \| doing \| done`, priority-sorted; `--json` gives columns with counts. |
+| `pman board` | Text kanban: **interactive picker in terminals** (same as bare `pman todo`); non-interactive: side-by-side `backlog \| todo \| doing \| done`, priority-sorted; `--json` gives columns with counts. |
 | `pman ui` | Read-only web dashboard (localhost): project sidebar, repos, specs with drift badges, stack overview, notes timeline with kind filters. `--port` (default 7800, `0` = free port), `--no-open` for headless. JSON API mirrors CLI reports. |
 | `pman stack` | Tech stack overview per repo from manifests (`package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`): languages, frameworks, package managers (from lockfiles). Best-effort and read-only; never stored. |
 
