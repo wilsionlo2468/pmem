@@ -12,7 +12,6 @@ export interface TodoAddOptions {
   status?: string;
   priority?: string;
   assignee?: string;
-  links?: string;
   project?: string;
   root?: string;
 }
@@ -65,7 +64,6 @@ export function runTodoAdd(opts: TodoAddOptions): TaskWithProject {
     status,
     priority,
     assignee: (opts.assignee ?? "").trim(),
-    links: (opts.links ?? "").trim(),
   });
   const full = getTaskById(db, task.id);
   if (!full) throw new TodoError("Task vanished after insert");
@@ -163,7 +161,6 @@ export function runTodoRemove(opts: TodoRemoveOptions): TaskWithProject | undefi
 export function formatTaskLine(task: TaskWithProject): string {
   const parts = [`#${task.id}`, `[${task.priority}]`, task.title];
   if (task.assignee.length > 0) parts.push(`@${task.assignee}`);
-  if (task.links.length > 0) parts.push(`(links: ${task.links})`);
   return `${parts.join(" ")}`;
 }
 

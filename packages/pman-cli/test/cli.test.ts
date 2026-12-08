@@ -48,11 +48,19 @@ function pman(args: string[], cwd?: string) {
 }
 
 describe("pman cli", () => {
-  test("--help exits 0 and documents exit codes", async () => {
+  test("--help exits 0 with a one-page summary; pman help shows the full manual", async () => {
     const result = await pman(["--help"]);
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("Exit codes:");
     expect(result.stdout).toContain("--project");
+    expect(result.stdout).toContain("Full manual: every command and option");
+
+    const full = await pman(["help"]);
+    expect(full.exitCode).toBe(0);
+    expect(full.stdout).toContain("full manual: every command and option");
+    expect(full.stdout).toContain("--start-date");
+    expect(full.stdout).toContain("--title");
+    expect(full.stdout.length).toBeGreaterThan(result.stdout.length);
   });
 
   test("--version exits 0 with a version string", async () => {
@@ -151,23 +159,6 @@ describe("pman cli", () => {
     expect(report.git.lastCommitDate).toBe("2026-01-15");
     expect(report.git.lastCommitSubject).toBe("c1");
     expect(report.git.ahead).toBeNull();
-  });
-
-  test("show prints full project detail but warns deprecation; unknown project exits 2", async () => {
-    const dir = await makeRepo("shown");
-    await pman(["init", "--project", "detail", "--description", "shown project", "--yes"], dir);
-    const result = await pman(["show", "detail"], dir);
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr).toContain("Deprecation");
-    expect(result.stderr).toContain("pman brief --project");
-    expect(result.stdout).toContain("Project: detail");
-    expect(result.stdout).toContain("Description: shown project");
-    expect(result.stdout).toContain("Repos:");
-    expect(result.stdout).toContain("registered:");
-
-    const missing = await pman(["show", "nope"], dir);
-    expect(missing.exitCode).toBe(2);
-    expect(missing.stderr).toContain("Unknown project");
   });
 
   test("update refreshes branch changes; missing dirs are reported", async () => {
@@ -308,11 +299,11 @@ describe("pman cli", () => {
     expect(recall.stdout).toContain("(memo, agent)");
   });
 
-  test("recall without query lists recent notes newest first; filters narrow results", async () => {
+  test("recall without query lists recent notes newest first; filters narrow results; legacy kinds stay recallable", async () => {
     const dir = await makeRepo("notebook");
     await pman(["init", "--yes"], dir);
     await pman(["note", "add", "Decision one about caching", "--kind", "decision"], dir);
-    await pman(["note", "add", "An event about releases", "--kind", "event"], dir);
+    await pman(["note", "add", "An event about releases", "--kind", "fact"], dir);
 
     const recent = await pman(["recall"], dir);
     expect(recent.exitCode).toBe(0);
@@ -322,6 +313,16 @@ describe("pman cli", () => {
     const onlyDecisions = await pman(["recall", "--kind", "decision"], dir);
     expect(onlyDecisions.stdout).toContain("caching");
     expect(onlyDecisions.stdout).not.toContain("releases");
+
+    // v0.10: event/say are rejected for new notes but historical rows stay recallable
+    const dbPath = join(home.split("\\").join("/"), "pman.db");
+    await execa("node", [
+      "-e",
+      `const{DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(${JSON.stringify(dbPath)});db.prepare("INSERT INTO notes (project_id, repo_id, kind, text, tags, source, created_at) VALUES ((SELECT id FROM projects WHERE name='notebook'), NULL, 'event', 'Legacy shipped note', '', 'cli', '2026-12-08T00:00:00.000Z')").run()`,
+    ]);
+    const legacy = await pman(["recall", "--kind", "event"], dir);
+    expect(legacy.exitCode).toBe(0);
+    expect(legacy.stdout).toContain("Legacy shipped note");
 
     await pman(["note", "add", "Tagged note", "--tags", "deploy"], dir);
     const tagged = await pman(["recall", "--tag", "deploy"], dir);
@@ -515,51 +516,6 @@ describe("pman spec", () => {
   });
 });
 
-describe("pman stack", () => {
-  test("reports manifests, frameworks and package managers; aggregates across repos", async () => {
-    const nodeDir = await makeRepo("nodeapp");
-    await writeFile(
-      join(nodeDir, "package.json"),
-      JSON.stringify({ name: "nodeapp", version: "1.0.0", dependencies: { react: "^18.0.0" }, devDependencies: { typescript: "^5.0.0" } }),
-      "utf8",
-    );
-    await writeFile(join(nodeDir, "package-lock.json"), "{}", "utf8");
-    await pman(["init", "--yes"], nodeDir);
-
-    const stack = await pman(["stack"], nodeDir);
-    expect(stack.exitCode).toBe(0);
-    expect(stack.stdout).toContain("languages: node");
-    expect(stack.stdout).toContain("pm: npm");
-    expect(stack.stdout).toContain("frameworks: react, typescript");
-
-    const goDir = await makeRepo("gosvc");
-    await writeFile(join(goDir, "go.mod"), "module example.com/gosvc\n\ngo 1.22\n\nrequire (\n\tgithub.com/gin-gonic/gin v1.9.1\n)\n", "utf8");
-    await writeFile(join(goDir, "go.sum"), "", "utf8");
-    await pman(["init", "--project", "nodeapp", "--yes"], goDir);
-
-    const aggregate = await pman(["stack"], nodeDir);
-    expect(aggregate.stdout).toContain("Overview: languages go, node | frameworks gin, react, typescript");
-  });
-
-  test("stack --json carries schemaVersion and summary; repo without manifests is reported", async () => {
-    const dir = await makeRepo("bare");
-    await pman(["init", "--yes"], dir);
-    const result = await pman(["stack", "--json"], dir);
-    expect(result.exitCode).toBe(0);
-    const report = JSON.parse(result.stdout) as {
-      schemaVersion: number;
-      command: string;
-      repos: { repo: string; missing: boolean; manifests: unknown[] }[];
-      summary: { repoCount: number };
-    };
-    expect(report.schemaVersion).toBe(1);
-    expect(report.command).toBe("stack");
-    expect(report.repos[0]!.repo).toBe("bare");
-    expect(report.repos[0]!.manifests).toHaveLength(0);
-    expect(report.summary.repoCount).toBe(1);
-  });
-});
-
 describe("pman brief", () => {
   async function makeBriefRepo(name: string): Promise<string> {
     const dir = await makeRepo(name);
@@ -573,11 +529,17 @@ describe("pman brief", () => {
     await pman(["init", "--yes"], dir);
     await pman(["spec", "add", "docs/specs/main.md"], dir);
     await pman(["note", "add", "Chose SQLite over files", "--kind", "decision", "--tags", "storage", "--source", "human"], dir);
-    await pman(["note", "add", "Shipped v0.4", "--kind", "event", "--source", "agent"], dir);
+    // legacy event kind (v0.10: no longer accepted for new notes) inserted
+    // directly to verify historical rows stay visible in brief
+    const dbPath = join(home.split("\\").join("/"), "pman.db");
+    await execa("node", [
+      "-e",
+      `const{DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(${JSON.stringify(dbPath)});db.prepare("INSERT INTO notes (project_id, repo_id, kind, text, tags, source, created_at) VALUES ((SELECT id FROM projects WHERE name='${name}'), NULL, 'event', 'Shipped v0.4', '', 'agent', '2026-12-08T00:00:00.000Z')").run()`,
+    ]);
     return dir;
   }
 
-  test("renders decisions first, spec drift status, stack and write-back contract", async () => {
+  test("renders decisions first, spec drift status, open work and write-back contract", async () => {
     const dir = await makeBriefRepo("briefrepo");
     const first = await pman(["brief"], dir);
     expect(first.exitCode).toBe(0);
@@ -590,7 +552,7 @@ describe("pman brief", () => {
     expect(eventIndex).toBeGreaterThan(decisionIndex);
     expect(first.stdout).toContain("# briefrepo - project brief");
     expect(first.stdout).toContain("[ok] docs/specs/main.md");
-    expect(first.stdout).toContain("frameworks react");
+    expect(first.stdout).not.toContain("## Stack");
     expect(first.stdout).toContain("## Session write-back contract");
     expect(first.stdout).toContain("--source agent");
     expect(first.stdout).toContain("#storage (human)");
@@ -608,7 +570,7 @@ describe("pman brief", () => {
   test("--json is schemaVersion 1, deterministic, and respects --limit", async () => {
     const dir = await makeBriefRepo("briefjson");
     for (let i = 0; i < 3; i++) {
-      await pman(["note", "add", `Filler note ${i}`, "--kind", "say", "--source", "cli"], dir);
+      await pman(["note", "add", `Filler note ${i}`, "--kind", "fact", "--source", "cli"], dir);
     }
     const result = await pman(["brief", "--json", "--limit", "3"], dir);
     expect(result.exitCode).toBe(0);
@@ -618,7 +580,6 @@ describe("pman brief", () => {
       project: { name: string; startDate: string };
       repos: { name: string; missing: boolean }[];
       specs: { total: number; ok: number; entries: { status: string }[] };
-      stack: { languages: string[]; frameworks: string[] };
       notes: { id: number; kind: string }[];
       writeBack: string[];
     };
@@ -628,7 +589,6 @@ describe("pman brief", () => {
     expect(report.repos).toHaveLength(1);
     expect(report.repos[0]!.missing).toBe(false);
     expect(report.specs).toMatchObject({ total: 1, ok: 1 });
-    expect(report.stack.frameworks).toContain("react");
     expect(report.notes).toHaveLength(3);
     expect(report.notes[0]!.kind).toBe("decision");
     expect(report.writeBack.length).toBeGreaterThan(0);
@@ -762,89 +722,7 @@ describe("pman skill install", () => {
   });
 });
 
-describe("pman ui", () => {
-  async function startServer(dir: string): Promise<{ child: ReturnType<typeof execa>; url: string }> {
-    const child = execa("node", [cliPath, "ui", "--port", "0", "--no-open"], {
-      cwd: dir,
-      reject: false,
-      env: { ...process.env, PMAN_HOME: home },
-    });
-    let out = "";
-    child.stdout?.on("data", (chunk: Buffer) => {
-      out += chunk.toString();
-    });
-    const deadline = Date.now() + 15000;
-    for (;;) {
-      const match = out.match(/serving (http:\/\/127\.0\.0\.1:\d+)/);
-      if (match) return { child, url: match[1]! };
-      if (Date.now() > deadline) throw new Error(`ui server did not start: ${out} ${child.stderr}`);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-  }
-
-  test("serves dashboard html and read-only JSON APIs", async () => {
-    const dir = await makeRepo("uirepo");
-    await mkdir(join(dir, "docs", "specs"), { recursive: true });
-    await writeFile(join(dir, "docs", "specs", "main.md"), "# UI Spec\n\nContent.\n", "utf8");
-    await pman(["init", "--yes"], dir);
-    await pman(["spec", "add", "docs/specs/main.md"], dir);
-    await pman(["note", "add", "Dashboard is read-only", "--kind", "decision", "--source", "human"], dir);
-
-    const { child, url } = await startServer(dir);
-    try {
-      const page = await fetch(`${url}/`);
-      expect(page.status).toBe(200);
-      expect(await page.text()).toContain("pman - project dashboard");
-
-      const projects = (await (await fetch(`${url}/api/projects`)).json()) as {
-        schemaVersion: number;
-        projects: { name: string }[];
-      };
-      expect(projects.schemaVersion).toBe(1);
-      expect(projects.projects.map((p) => p.name)).toContain("uirepo");
-
-      const brief = (await (await fetch(`${url}/api/brief?project=uirepo`)).json()) as {
-        schemaVersion: number;
-        specs: { total: number };
-        notes: { kind: string }[];
-      };
-      expect(brief.schemaVersion).toBe(1);
-      expect(brief.specs.total).toBe(1);
-      expect(brief.notes[0]!.kind).toBe("decision");
-
-      const notes = (await (await fetch(`${url}/api/notes?project=uirepo&kind=decision`)).json()) as {
-        schemaVersion: number;
-        notes: { kind: string; text: string }[];
-      };
-      expect(notes.notes).toHaveLength(1);
-      expect(notes.notes[0]!.text).toContain("read-only");
-
-      const filtered = (await (await fetch(`${url}/api/notes?project=uirepo&kind=fact`)).json()) as {
-        notes: unknown[];
-      };
-      expect(filtered.notes).toHaveLength(0);
-
-      expect((await fetch(`${url}/api/brief?project=ghost`)).status).toBe(404);
-      expect((await fetch(`${url}/api/nope`)).status).toBe(404);
-
-      // read-only: mutations are rejected
-      const post = await fetch(`${url}/api/projects`, { method: "POST" });
-      expect(post.status).toBe(405);
-      const body = (await post.json()) as { error: string };
-      expect(body.error).toContain("read-only");
-    } finally {
-      child.kill();
-    }
-  });
-
-  test("invalid port fails with exit 2", async () => {
-    const result = await pman(["ui", "--port", "99999"]);
-    expect(result.exitCode).toBe(2);
-    expect(result.stderr).toContain("Invalid --port");
-  });
-});
-
-describe("pman todo + board (v0.6)", () => {
+describe("pman todo (v0.6)", () => {
   async function makeTaskRepo(name: string): Promise<string> {
     const dir = await makeRepo(name);
     await pman(["init", "--yes"], dir);
@@ -899,19 +777,19 @@ describe("pman todo + board (v0.6)", () => {
     expect(bad.stderr).toContain("Unknown task status: flopping");
   });
 
-  test("board renders side-by-side columns and json columns", async () => {
+  test("todo ls --board renders side-by-side columns and json columns", async () => {
     const dir = await makeTaskRepo("boardrepo");
     await pman(["todo", "add", "Plan release"], dir);
     await pman(["todo", "add", "Code review", "--priority", "high"], dir);
     await pman(["todo", "mv", "1", "doing"], dir);
-    const board = await pman(["board"], dir);
+    const board = await pman(["todo", "ls", "--board"], dir);
     expect(board.exitCode).toBe(0);
     expect(board.stdout).toContain("Board for project boardrepo");
     expect(board.stdout).toContain("backlog (0)");
     expect(board.stdout).toContain("todo (1)");
     expect(board.stdout).toContain("doing (1)");
     expect(board.stdout).toContain("#2 Code review [high]");
-    const json = JSON.parse((await pman(["board", "--json"], dir)).stdout) as {
+    const json = JSON.parse((await pman(["todo", "ls", "--board", "--json"], dir)).stdout) as {
       schemaVersion: number;
       columns: { status: string; count: number }[];
       summary: { total: number };
@@ -919,16 +797,20 @@ describe("pman todo + board (v0.6)", () => {
     expect(json.schemaVersion).toBe(1);
     expect(json.columns.map((column) => column.status)).toEqual(["backlog", "todo", "doing", "done"]);
     expect(json.summary.total).toBe(2);
+    // bare `todo --board` is sugar for `todo ls --board`
+    const sugar = await pman(["todo", "--board"], dir);
+    expect(sugar.exitCode).toBe(0);
+    expect(sugar.stdout).toContain("Board for project boardrepo");
   });
 
-  test("bare todo / board: non-TTY falls back to usage error; board stays static", async () => {
+  test("bare todo: non-TTY exits 2 with usage; removed commands are unknown", async () => {
     const dir = await makeTaskRepo("tasktty");
     const bare = await pman(["todo"], dir);
     expect(bare.exitCode).toBe(2);
     expect(bare.stderr).toContain("Missing todo subcommand");
     const board = await pman(["board"], dir);
-    expect(board.exitCode).toBe(0);
-    expect(board.stdout).toContain("Board for project tasktty");
+    expect(board.exitCode).toBe(2);
+    expect(board.stderr).toContain("Unknown command: board");
     const note = await pman(["note", "add"], dir);
     expect(note.exitCode).toBe(2);
     expect(note.stderr).toContain("Note text must not be empty");
@@ -1068,7 +950,7 @@ describe("pman polish: inbox capture and worktree dedup", () => {
     expect(report.projects.map((p) => p.name)).toContain("inbox");
   });
 
-  test("insight dedupes nested registrations of the same worktree", async () => {
+  test("ls --attention dedupes nested registrations of the same worktree", async () => {
     const dir = await makeRepo("outerproj");
     await pman(["init", "--yes"], dir);
     const inner = join(dir, "sub");
@@ -1076,11 +958,13 @@ describe("pman polish: inbox capture and worktree dedup", () => {
     await pman(["init", "--project", "innerproj", "--yes"], inner);
     await writeFile(join(dir, "dirty.txt"), "uncommitted\n", "utf8");
 
-    const result = await pman(["insight", "--json"], dir);
+    const result = await pman(["ls", "--attention", "--json"], dir);
     expect(result.exitCode).toBe(0);
     const report = JSON.parse(result.stdout) as {
+      command: string;
       findings: { kind: string; project: string; target: string }[];
     };
+    expect(report.command).toBe("ls-attention");
     const dirty = report.findings.filter((finding) => finding.kind === "dirty");
     // the shared worktree is reported once, not once per nested registration
     expect(dirty).toHaveLength(1);
@@ -1088,7 +972,7 @@ describe("pman polish: inbox capture and worktree dedup", () => {
   });
 });
 
-describe("pman v0.9: ls live status, insight, quick capture", () => {
+describe("pman v0.9: ls live status, ls --attention, quick capture", () => {
   test("ls --json attaches live status; n alias captures quickly", async () => {
     const dir = await makeRepo("livels");
     await mkdir(join(dir, "docs", "specs"), { recursive: true });
@@ -1125,7 +1009,7 @@ describe("pman v0.9: ls live status, insight, quick capture", () => {
     expect(note.note.text).toBe("Quick capture via n");
   });
 
-  test("insight reports drift, dirty worktree, stale and stuck findings", async () => {
+  test("ls --attention reports drift, dirty worktree, stale and stuck findings; note kinds are gated", async () => {
     const dir = await makeRepo("insightrepo");
     await mkdir(join(dir, "docs", "specs"), { recursive: true });
     await writeFile(join(dir, "docs", "specs", "main.md"), "# Insight Spec\n", "utf8");
@@ -1141,12 +1025,14 @@ describe("pman v0.9: ls live status, insight, quick capture", () => {
       `const{DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(${JSON.stringify(dbPath)});db.prepare("UPDATE tasks SET updated_at='2026-01-01T00:00:00.000Z' WHERE title='Long running item'").run()`,
     ]);
 
-    const result = await pman(["insight", "--json"], dir);
+    const result = await pman(["ls", "--attention", "--json"], dir);
     expect(result.exitCode).toBe(0);
     const report = JSON.parse(result.stdout) as {
+      command: string;
       findings: { kind: string; project: string; detail: string }[];
       summary: { projects: number };
     };
+    expect(report.command).toBe("ls-attention");
     const kinds = report.findings.map((finding) => finding.kind);
     expect(kinds).toContain("drift");
     expect(kinds).toContain("dirty");
@@ -1154,10 +1040,18 @@ describe("pman v0.9: ls live status, insight, quick capture", () => {
     expect(kinds).toContain("stuck");
     expect(report.summary.projects).toBeGreaterThanOrEqual(1);
 
-    const text = await pman(["insight"], dir);
+    const text = await pman(["ls", "--attention"], dir);
     expect(text.exitCode).toBe(0);
     expect(text.stdout).toContain("Needs attention");
     expect(text.stdout).toContain("[stuck]");
+
+    // deprecated kinds: rejected for new notes, still recallable as filters
+    const legacy = await pman(["note", "add", "legacy kind", "--kind", "event", "--yes"], dir);
+    expect(legacy.exitCode).toBe(2);
+    expect(legacy.stderr).toContain("deprecated note kind: event");
+    const gated = await pman(["note", "add", "legacy kind", "--kind", "flopping", "--yes"], dir);
+    expect(gated.exitCode).toBe(2);
+    expect(gated.stderr).toContain("Unknown note kind: flopping");
   });
 });
 
@@ -1260,32 +1154,6 @@ describe("pman 0.1.1 QA regressions", () => {
     expect(result.stderr).toContain("Unknown project: ghost");
   });
 
-  test("cargo and single-line go manifests parse (P2)", async () => {
-    const dir = await makeRepo("rusty");
-    await writeFile(
-      join(dir, "Cargo.toml"),
-      '[package]\nname = "rusty-app"\nversion = "0.3.0"\n\n[dependencies]\naxum = "0.7"\ntokio = { version = "1", features = ["full"] }\n\n[dev-dependencies]\ncargo-nextest = "0.9"\n',
-      "utf8",
-    );
-    await pman(["init", "--yes"], dir);
-    const stack = await pman(["stack", "--json"], dir);
-    const report = JSON.parse(stack.stdout) as {
-      repos: { manifests: { name?: string; version?: string; dependencies: string[] }[] }[];
-    };
-    const manifest = report.repos[0]!.manifests[0]!;
-    expect(manifest.name).toBe("rusty-app");
-    expect(manifest.version).toBe("0.3.0");
-    expect(manifest.dependencies).toEqual(["axum", "tokio"]);
-
-    const goDir = await makeRepo("gosingle");
-    await writeFile(join(goDir, "go.mod"), "module example.com/gosingle\n\ngo 1.22\n\nrequire github.com/gin-gonic/gin v1.9.0\n", "utf8");
-    await pman(["init", "--project", "rusty", "--yes"], goDir);
-    const goStack = JSON.parse((await pman(["stack", "--json"], goDir)).stdout) as {
-      summary: { frameworks: string[] };
-    };
-    expect(goStack.summary.frameworks).toContain("gin");
-  });
-
   test("CJK substring recall works (P2)", async () => {
     const dir = await makeRepo("cjkrepo");
     await pman(["init", "--yes"], dir);
@@ -1299,23 +1167,6 @@ describe("pman 0.1.1 QA regressions", () => {
 });
 
 describe("pman 0.1.2 regressions", () => {
-  test("todo add --links stores linked ids (round 2 QA)", async () => {
-    const dir = await makeRepo("linksrepo");
-    await pman(["init", "--yes"], dir);
-    await pman(["todo", "add", "First"], dir);
-    await pman(["todo", "add", "Second"], dir);
-    const result = JSON.parse((await pman(["todo", "add", "Follow up", "--links", "1,2", "--json"], dir)).stdout) as {
-      task: { id: number; links: string };
-    };
-    expect(result.task.links).toBe("1,2");
-    const list = JSON.parse((await pman(["todo", "ls", "--json"], dir)).stdout) as {
-      tasks: { id: number; links: string }[];
-    };
-    expect(list.tasks.find((task) => task.id === result.task.id)!.links).toBe("1,2");
-    const listing = await pman(["todo", "ls"], dir);
-    expect(listing.stdout).toContain("(links: 1,2)");
-  });
-
   test("rm keeps projects with recorded state; drops empty shells (round 2 QA)", async () => {
     const dir = await makeRepo("rmkeep");
     await pman(["init", "--yes"], dir);

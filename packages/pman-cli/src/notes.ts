@@ -45,8 +45,13 @@ export function normalizeTags(raw?: string): string[] {
 export async function runNoteAdd(opts: NoteAddOptions): Promise<NoteWithProject> {
   const db = openDb();
   const kind = (opts.kind ?? "decision") as NoteKind;
-  if (!(NOTE_KINDS as readonly string[]).includes(kind)) {
-    throw new NoteError(`Unknown note kind: ${kind} (expected: ${NOTE_KINDS.join(", ")})`);
+  // v0.10: event/say are soft-deprecated - existing rows stay readable,
+  // but new notes accept only decision|fact
+  const NOTE_ADD_KINDS = ["decision", "fact"] as const;
+  if (!(NOTE_ADD_KINDS as readonly string[]).includes(kind)) {
+    throw new NoteError(
+      `Unknown or deprecated note kind: ${kind} (note add accepts: ${NOTE_ADD_KINDS.join(", ")}; event/say are legacy - readable and recallable, no longer accepted for new notes)`,
+    );
   }
   const source = (opts.source ?? "human") as NoteSource;
   if (!(NOTE_SOURCES as readonly string[]).includes(source)) {

@@ -41,9 +41,46 @@ describe("db", () => {
   test("openDb migrates to the current schema version", () => {
     const db = openTempDb();
     const row = db.prepare("PRAGMA user_version").get() as { user_version: number | bigint };
-    expect(Number(row.user_version)).toBe(4);
+    expect(Number(row.user_version)).toBe(SCHEMA_VERSION);
     const journal = db.prepare("PRAGMA journal_mode").get() as { journal_mode: string };
     expect(String(journal.journal_mode).toLowerCase()).toBe("wal");
+  });
+
+  test("migration v5 drops tasks.links from a v4 database", () => {
+    // hand-build the exact v4 tasks table (schema v4 still had the links column)
+    const dbPath = join(tmp, "legacy-v4.db");
+    const require = createRequire(import.meta.url);
+    const { DatabaseSync: Raw } = require("node:sqlite") as { DatabaseSync: new (p: string) => import("node:sqlite").DatabaseSync };
+    const legacy = new Raw(dbPath);
+    legacy.exec(`
+      CREATE TABLE tasks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL,
+        repo_id INTEGER,
+        title TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'todo',
+        priority TEXT NOT NULL DEFAULT 'normal',
+        assignee TEXT NOT NULL DEFAULT '',
+        links TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `);
+    legacy.exec("PRAGMA user_version = 4");
+    legacy
+      .prepare("INSERT INTO tasks (project_id, repo_id, title, status, priority, assignee, links, created_at, updated_at) VALUES (1, NULL, 'legacy task', 'todo', 'normal', '', '1,2', 'x', 'x')")
+      .run();
+    legacy.close();
+
+    const db = openDb(dbPath);
+    openDbs.push(db);
+    const version = db.prepare("PRAGMA user_version").get() as { user_version: number | bigint };
+    expect(Number(version.user_version)).toBe(SCHEMA_VERSION);
+    const cols = db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[];
+    expect(cols.some((col) => col.name === "links")).toBe(false);
+    const task = db.prepare("SELECT title, status FROM tasks WHERE title = 'legacy task'").get() as { title: string; status: string };
+    expect(task.title).toBe("legacy task");
+    expect(task.status).toBe("todo");
   });
 
   test("migration v2 creates notes + fts with triggers", () => {

@@ -5,11 +5,10 @@ import { openDb, DbVersionError, SqliteBusyError, isSqliteBusy } from "./db.js";
 import { resolveContext, NOT_REGISTERED_HINT } from "./context.js";
 import { runInit, InitError, type InitOptions } from "./init.js";
 import { writeUnregisteredHint } from "./ls.js";
-import { buildLsReportWithStatus, formatLsTextWithStatus } from "./ls.js";
+import { buildLsReportWithStatus, formatLsTextWithStatus, runAttention, formatAttentionText } from "./ls.js";
 import { buildStatusReport, formatStatusText } from "./status.js";
 import { inspectGitState } from "./git.js";
 import { runRm, RmError, type RmOutcome } from "./rm.js";
-import { buildShowReport, formatShowText } from "./show.js";
 import { runUpdate, formatUpdateText, type UpdateResult } from "./update.js";
 import { runNoteAdd, runNoteRemove, findNote, NoteError, formatNoteAdded, type NoteWithProject } from "./notes.js";
 import { runRecall, RecallError, formatRecallText } from "./recall.js";
@@ -24,10 +23,8 @@ import {
   formatSpecCheckText,
   type SpecWithRepo,
 } from "./specs.js";
-import { runStack, StackError, formatStackText } from "./stack.js";
 import { runBrief, BriefError, formatBriefText } from "./brief.js";
 import { runSkillInstall, SkillError, SKILL_TARGETS, MARKED_TARGETS, type SkillTarget } from "./skill.js";
-import { startUi, UiError } from "./ui.js";
 import {
   runTodoAdd,
   runTodoList,
@@ -39,9 +36,7 @@ import {
 } from "./todos.js";
 import { runRuleAdd, runRuleList, runRuleRemove, runRulesExport, RuleError, formatRuleListText } from "./rules.js";
 import { runSetup, SetupError, formatSetupText } from "./setup.js";
-import { runInsight, InsightError, formatInsightText } from "./insight.js";
 import { isInteractive, selectList, openInEditor, stripTemplateComments } from "./interactive.js";
-import { interactiveBoard } from "./todo-interactive.js";
 import { ScopeError } from "./scope.js";
 import { NOTE_KINDS, NOTE_SOURCES, getSpecById, getTaskById, getRuleById, getProjectByName, countRepos, countNotesByProject, listTasksByProject, listSpecsByProject, listRulesByProject, deleteProject, type NoteKind, type NoteSource } from "./db.js";
 import { canPrompt, confirm } from "./prompt.js";
@@ -49,7 +44,7 @@ import { EXIT_CODES, type ExitCode } from "./exit-codes.js";
 
 class CliError extends Error {}
 
-const COMMANDS = ["init", "ls", "status", "show", "update", "rm", "note", "recall", "spec", "stack", "brief", "skill", "ui", "todo", "board", "rule", "rules", "setup", "insight", "version", "help"] as const;
+const COMMANDS = ["init", "ls", "status", "update", "rm", "note", "recall", "spec", "brief", "skill", "todo", "rule", "rules", "setup", "version", "help"] as const;
 type Command = (typeof COMMANDS)[number];
 
 interface Options {
@@ -68,11 +63,10 @@ interface Options {
   title?: string;
   target?: SkillTarget;
   print: boolean;
-  port?: number;
-  noOpen: boolean;
+  board: boolean;
+  attention: boolean;
   priority?: string;
   assignee?: string;
-  links?: string;
   all: boolean;
   positional: string[];
   yes: boolean;
@@ -82,7 +76,47 @@ interface Options {
   version: boolean;
 }
 
-const USAGE = `pman - project manager: project memory for humans and agents.
+const HELP_SHORT = `pman - project manager: project memory for humans and agents.
+
+Usage:
+  pman [command] [options]
+  pman help            Full manual: every command and option
+
+The workflow: set up once with "setup", open every session with "brief",
+write back with "note / todo / spec update", and let "spec check --ci"
+guard against drift.
+
+Commands:
+  setup                Register this repo + install agent docs + export rules
+  brief                THE session opener: repos, specs drift, open work, notes
+  n <text>             Quick capture anywhere (lands in inbox outside a repo)
+  note add/rm          Record / delete project memory (decision, fact)
+  recall [query]       Full-text recall of notes (FTS)
+  todo add/ls/mv/done/rm   Tasks; todo ls --board renders the kanban
+  spec add/ls/check/update/rm   Specs; check --ci is the drift gate (exit 2)
+  rule add/ls/rm       Project rules; rules export renders agent files
+  skill install        Agent skill docs (claude/agents/copilot/generic)
+  ls [--attention]     Every project's running status; --attention = today's list
+  status               Current directory's project/repo context
+  update / rm          Refresh repo info / unregister (asks to confirm)
+  init                 Register the current repo only
+
+Global options:
+  --project <name>     Scope to a project (init/setup: attach to it)
+  --all                Cross-project scope (recall, spec, todo)
+  --root <dir>         Operate on <dir> instead of the current directory
+  --yes, -y            Never prompt; required for rm outside a terminal
+  --json               Machine-readable stdout (schemaVersion included)
+  -h, --help           This summary
+  -v, --version        Show version
+
+Exit codes: 0 ok | 1 not registered | 2 usage or spec-drift error | 3 internal
+stdout carries results only; prompts and hints go to stderr.
+`;
+
+const HELP_FULL = `pman - full manual: every command and option.
+
+Quick summary: pman -h
 
 Usage:
   pman [command] [options]
@@ -96,14 +130,13 @@ The workflow in one line: set up once with "setup", open every session with
 guard against drift.
 
 Commands:
-  ls [query]
+  ls [query] [--attention]
      Cross-project running status: per project - repos, open/doing tasks,
      spec drift, git activity, uncommitted files; then its repos. The
      current repo is marked. Optional filter on project/repo names.
-  insight
-     What needs attention today, across every project: spec drift, dirty
-     worktrees, unpushed/behind repos, stale repos (>= 90 days without a
-     commit), tasks stuck in doing (>= 14 days). Deterministic thresholds.
+     --attention: what needs attention today across every project (spec
+     drift, dirty worktrees, unpushed/behind repos, stale repos, tasks
+     stuck in doing). Deterministic thresholds (90d/14d).
 
 Set up once:
   setup [--project P] [--target T] [--yes]
@@ -123,7 +156,7 @@ Set up once:
 Session opener:
   brief [--project P] [--limit N]
          THE status surface: project metadata, repos, specs with drift
-         status, stack overview, open work (tasks + rules), recent notes
+         status, open work (tasks + rules), recent notes
          (decisions first), and the agent write-back contract. Deterministic
          output; --json carries schemaVersion 1.
   recall [query]
@@ -139,21 +172,20 @@ Quick capture:
 
 Write back (during a session):
   note add [<text>] [--kind K] [--tags a,b] [--source S]
-         Record a project memory: decision (default), fact, event, or say.
+         Record a project memory: decision (default) or fact. event/say are
+         legacy kinds - existing notes stay readable and recallable, but new
+         notes no longer accept them.
          Without text in a terminal: opens $EDITOR with a template, then a
          kind picker (git-commit style). Non-interactive requires <text>.
   note rm <id>
          Delete a note by id (confirmation / --yes like rm).
-  todo (interactive)
-         In a terminal with no subcommand: opens the interactive kanban -
-         single-key hotkeys (n new / d done / m move / v view / x delete),
-         arrows to navigate columns and tasks, / to filter, Enter for the
-         action menu, q to quit. Non-interactive requires a subcommand.
   todo add <title> [--status S] [--priority P] [--assignee A]
          Create a task for the context project. Status: backlog | todo
          (default) | doing | done. Priority: low | normal | high (default).
-  todo ls [query] [--status S|--status all]
+  todo ls [query] [--status S|--status all] [--board]
          List tasks (priority first). S filters one column; default: all.
+         --board renders the kanban projection instead (side-by-side
+         backlog | todo | doing | done); bare "pman todo --board" is sugar.
   todo mv <id> <status>
          Move a task to another column.
   todo done <id> / todo rm <id>
@@ -173,45 +205,22 @@ Guardrails:
          changed or is missing (CI gate).
   spec ls [query]
          List registered specs with staleness status (ok / changed / missing).
-  board [--project P | --all]
-         Kanban: in a terminal the interactive picker (same as bare todo);
-         non-interactive: side-by-side backlog | todo | doing | done,
-         priority-sorted. --json gives columns with counts.
-
-Visualize:
-  ui [--port N] [--no-open]
-         Read-only web dashboard for all projects (localhost only): project
-         sidebar, repos, specs with drift badges, stack overview, notes
-         timeline with kind filters. JSON API endpoints mirror CLI reports
-         (schemaVersion 1). Default port 7800; --port 0 picks a free port;
-         Ctrl+C stops the server.
-  stack [--project P | --all]
-         Tech stack overview from manifests (package.json, pyproject.toml,
-         go.mod, Cargo.toml) plus lockfile-derived package managers and
-         framework hints. Best-effort, read-only, never stored.
 
 Registry maintenance:
-  ls [query]
-         List projects with their repos; optional case-insensitive filter.
   update [options]
          Re-inspect registered repos and refresh url/branch/name from git.
   rm <repo> | rm --project <name>
          Unregister a repo (by path or unique name) or delete a whole project
          with its repos. Requires confirmation, or --yes non-interactively.
 
-Deprecated:
-  show <name>
-         Superseded by: pman brief --project <name>. Will be removed before
-         1.0.
-
-Note kinds: decision | fact | event | say
+Note kinds: decision | fact (new notes); event | say (legacy, readable and recallable)
 Note sources: human | agent | cli
 
 Options:
   --root <dir>            Operate on <dir> instead of the current directory
   --project <name>        init/setup: attach to project <name> (created from
                           the template when missing); update/rm: scope to
-                          <name>; note/recall/brief/board: project scope
+                          <name>; note/recall/brief: project scope
   --start-date <date>     init: project start date, YYYY-MM-DD
                           (template default: first commit date)
   --description <text>    init: project description (template default: empty)
@@ -234,11 +243,12 @@ Options:
   --assignee <name>       todo add: who owns the task
   --print                 skill install / rules export: print to stdout,
                           write nothing
-  --port <n>              ui: server port (default 7800; 0 = pick a free port)
-  --no-open               ui: do not open the browser automatically
+  --board                 todo ls: kanban projection (columns with counts)
+  --attention             ls: cross-project needs-attention list instead of
+                          the per-project status view
   --ci                    spec check: deterministic output; exits 2 on drift
   --all                   recall: search every project, not just the context;
-                          stack/board/spec: scope to every project
+                          spec: scope to every project
   --yes, -y               Non-interactive: accept template defaults, never
                           prompt; required for rm/note rm outside a terminal
   --json                  Machine-readable JSON on stdout (includes schemaVersion)
@@ -266,7 +276,7 @@ function getVersion(): string {
 }
 
 function parseArgs(argv: readonly string[]): Options {
-  const opts: Options = { all: false, positional: [], yes: false, json: false, ci: false, print: false, noOpen: false, help: false, version: false };
+  const opts: Options = { all: false, positional: [], yes: false, json: false, ci: false, print: false, board: false, attention: false, help: false, version: false };
   let sawCommand = false;
   let pendingNoteAdd = false;
   for (let i = 0; i < argv.length; i++) {
@@ -343,16 +353,11 @@ function parseArgs(argv: readonly string[]): Options {
       case "--print":
         opts.print = true;
         break;
-      case "--port": {
-        const parsed = Number.parseInt(valueOf("--port"), 10);
-        if (Number.isNaN(parsed) || parsed < 0 || parsed > 65535) {
-          throw new CliError("Invalid --port (expected 0-65535; 0 picks a free port)");
-        }
-        opts.port = parsed;
+      case "--board":
+        opts.board = true;
         break;
-      }
-      case "--no-open":
-        opts.noOpen = true;
+      case "--attention":
+        opts.attention = true;
         break;
       case "--status":
         opts.status = valueOf("--status");
@@ -362,9 +367,6 @@ function parseArgs(argv: readonly string[]): Options {
         break;
       case "--assignee":
         opts.assignee = valueOf("--assignee");
-        break;
-      case "--links":
-        opts.links = valueOf("--links");
         break;
       case "--root":
         opts.root = valueOf("--root");
@@ -434,7 +436,6 @@ function validatePositionals(opts: Options): void {
     case "init":
     case "status":
     case "update":
-    case "insight":
       if (pos.length > 0) throw new CliError(`Unexpected argument: ${pos[0]}`);
       break;
     case "ls":
@@ -444,9 +445,6 @@ function validatePositionals(opts: Options): void {
       if (opts.project === undefined && pos.length !== 1) {
         throw new CliError("Missing repo name/path (usage: pman rm <repo> | pman rm --project <name>)");
       }
-      break;
-    case "show":
-      if (pos.length !== 1) throw new CliError("Missing project name (usage: pman show <name>)");
       break;
     case "setup":
       if (pos.length > 0) throw new CliError(`Unexpected argument: ${pos[0]}`);
@@ -473,9 +471,6 @@ function validatePositionals(opts: Options): void {
       if (sub === "update" && pos.length !== 2) throw new CliError("Missing spec id (usage: pman spec update <id>)");
       break;
     }
-    case "stack":
-      if (pos.length > 0) throw new CliError(`Unexpected argument: ${pos[0]}`);
-      break;
     case "brief":
       if (pos.length > 0) throw new CliError(`Unexpected argument: ${pos[0]}`);
       break;
@@ -487,9 +482,6 @@ function validatePositionals(opts: Options): void {
       if (pos.length > 1) throw new CliError(`Unexpected argument: ${pos[1]}`);
       break;
     }
-    case "ui":
-      if (pos.length > 0) throw new CliError(`Unexpected argument: ${pos[0]}`);
-      break;
     case "todo": {
       const sub = pos[0];
       if (sub !== undefined && sub !== "add" && sub !== "ls" && sub !== "mv" && sub !== "done" && sub !== "rm") {
@@ -502,9 +494,6 @@ function validatePositionals(opts: Options): void {
       if (sub === "rm" && pos.length !== 2) throw new CliError("Missing task id (usage: pman todo rm <id>)");
       break;
     }
-    case "board":
-      if (pos.length > 0) throw new CliError(`Unexpected argument: ${pos[0]}`);
-      break;
     case "rule": {
       const sub = pos[0];
       if (sub !== "add" && sub !== "ls" && sub !== "rm") {
@@ -663,7 +652,7 @@ async function noteFlow(db: DatabaseSync, opts: Options): Promise<ExitCode> {
       if (!kind) {
         const picked = await selectList({
           title: "Note kind:",
-          items: NOTE_KINDS as unknown as string[],
+          items: ["decision", "fact"],
           renderItem: (item) => item,
           filterable: false,
           hint: "Enter select - Esc cancel",
@@ -894,7 +883,6 @@ function taskToJson(task: TaskWithProjectJson): Record<string, unknown> {
     status: task.status,
     priority: task.priority,
     assignee: task.assignee,
-    links: task.links,
     project: task.project_name,
     createdAt: task.created_at,
     updatedAt: task.updated_at,
@@ -903,23 +891,36 @@ function taskToJson(task: TaskWithProjectJson): Record<string, unknown> {
 
 type TaskWithProjectJson = import("./db.js").TaskWithProject;
 
+/** Kanban projection of the tasks table: todo ls --board (todo --board sugar). */
+function renderTodoBoard(opts: Options): ExitCode {
+  const result = runTodoList({ project: opts.project, all: opts.all, root: opts.root, status: "all" });
+  if (opts.json) {
+    const columns = (["backlog", "todo", "doing", "done"] as const).map((status) => {
+      const columnTasks = result.tasks.filter((task) => task.status === status);
+      return {
+        status,
+        count: columnTasks.length,
+        tasks: columnTasks.map(taskToJson),
+      };
+    });
+    writeOut(
+      JSON.stringify(
+        { schemaVersion: 1, command: "board", project: result.projectName, columns, summary: { total: result.tasks.length } },
+        null,
+        2,
+      ),
+    );
+  } else {
+    writeOut(formatBoardText(result.tasks, result.projectName));
+  }
+  return EXIT_CODES.ok;
+}
+
 async function todoFlow(db: DatabaseSync, opts: Options): Promise<ExitCode> {
   const sub = opts.positional[0];
   if (sub === undefined) {
-    // Interactive board (Backlog.md-style): pick a task, pick an action
-    if (isInteractive() && !opts.json) {
-      try {
-        await interactiveBoard({ project: opts.project, all: opts.all, root: opts.root });
-        return EXIT_CODES.ok;
-      } catch (error) {
-        if (error instanceof TodoError) {
-          writeErr(error.message);
-          return EXIT_CODES.error;
-        }
-        throw error;
-      }
-    }
-    throw new CliError("Missing todo subcommand (usage: pman todo add|ls|mv|done|rm; or run interactively in a terminal)");
+    if (opts.board) return renderTodoBoard(opts);
+    throw new CliError("Missing todo subcommand (usage: pman todo add|ls|mv|done|rm)");
   }
   if (sub === "add") {
     const task = runTodoAdd({
@@ -927,7 +928,6 @@ async function todoFlow(db: DatabaseSync, opts: Options): Promise<ExitCode> {
       status: opts.status,
       priority: opts.priority,
       assignee: opts.assignee,
-      links: opts.links,
       project: opts.project,
       root: opts.root,
     });
@@ -939,6 +939,7 @@ async function todoFlow(db: DatabaseSync, opts: Options): Promise<ExitCode> {
     return EXIT_CODES.ok;
   }
   if (sub === "ls") {
+    if (opts.board) return renderTodoBoard(opts);
     const result = runTodoList({
       project: opts.project,
       all: opts.all,
@@ -1088,7 +1089,7 @@ async function main(): Promise<ExitCode> {
     throw error;
   }
   if (opts.help) {
-    writeOut(USAGE);
+    writeOut(HELP_SHORT);
     return EXIT_CODES.ok;
   }
   if (opts.version) {
@@ -1096,7 +1097,7 @@ async function main(): Promise<ExitCode> {
     return EXIT_CODES.ok;
   }
   if (opts.command === "help") {
-    writeOut(USAGE);
+    writeOut(HELP_FULL);
     return EXIT_CODES.ok;
   }
   if (opts.command === "version") {
@@ -1125,6 +1126,11 @@ async function main(): Promise<ExitCode> {
   }
 
   if (opts.command === "ls") {
+    if (opts.attention) {
+      const report = await runAttention(db);
+      writeOut(opts.json ? JSON.stringify(report, null, 2) : formatAttentionText(report));
+      return EXIT_CODES.ok;
+    }
     const query = opts.positional[0];
     if (opts.json) {
       const report = await buildLsReportWithStatus(db, query);
@@ -1133,22 +1139,6 @@ async function main(): Promise<ExitCode> {
       writeOut(await formatLsTextWithStatus(db, query));
       writeUnregisteredHint(db, writeErr);
     }
-    return EXIT_CODES.ok;
-  }
-
-  if (opts.command === "show") {
-    const name = opts.positional[0];
-    if (name === undefined) {
-      writeErr("Missing project name (usage: pman show <name>)\n\nRun `pman --help` for usage.");
-      return EXIT_CODES.error;
-    }
-    writeErr("Deprecation: `pman show` will be removed before 1.0; use `pman brief --project <name>`.");
-    const report = buildShowReport(db, name);
-    if (!report) {
-      writeErr(`Unknown project: ${name}`);
-      return EXIT_CODES.error;
-    }
-    writeOut(opts.json ? JSON.stringify(report, null, 2) : formatShowText(report));
     return EXIT_CODES.ok;
   }
 
@@ -1262,24 +1252,6 @@ async function main(): Promise<ExitCode> {
     }
   }
 
-  if (opts.command === "stack") {
-    try {
-      const report = runStack({ project: opts.project, all: opts.all, root: opts.root });
-      if (opts.json) {
-        writeOut(JSON.stringify(report, null, 2));
-      } else {
-        writeOut(formatStackText(report));
-      }
-      return EXIT_CODES.ok;
-    } catch (error) {
-      if (error instanceof StackError || error instanceof ScopeError) {
-        writeErr(error.message);
-        return EXIT_CODES.error;
-      }
-      throw error;
-    }
-  }
-
   if (opts.command === "brief") {
     try {
       const report = runBrief({ project: opts.project, root: opts.root, limit: opts.limit });
@@ -1323,61 +1295,11 @@ async function main(): Promise<ExitCode> {
     }
   }
 
-  if (opts.command === "ui") {
-    try {
-      const url = await startUi({ port: opts.port, open: !opts.noOpen, root: opts.root });
-      writeOut(`pman ui serving ${url} (Ctrl+C to stop)`);
-      return EXIT_CODES.ok;
-    } catch (error) {
-      if (error instanceof UiError || error instanceof CliError) {
-        writeErr(error.message);
-        return EXIT_CODES.error;
-      }
-      throw error;
-    }
-  }
-
   if (opts.command === "todo") {
     try {
       return await todoFlow(db, opts);
     } catch (error) {
       if (error instanceof TodoError || error instanceof CliError) {
-        writeErr(error.message);
-        return EXIT_CODES.error;
-      }
-      throw error;
-    }
-  }
-
-  if (opts.command === "board") {
-    try {
-      if (isInteractive() && !opts.json) {
-        await interactiveBoard({ project: opts.project, all: opts.all, root: opts.root });
-        return EXIT_CODES.ok;
-      }
-      const result = runTodoList({ project: opts.project, all: opts.all, root: opts.root, status: "all" });
-      if (opts.json) {
-        const columns = (["backlog", "todo", "doing", "done"] as const).map((status) => {
-          const columnTasks = result.tasks.filter((task) => task.status === status);
-          return {
-            status,
-            count: columnTasks.length,
-            tasks: columnTasks.map(taskToJson),
-          };
-        });
-        writeOut(
-          JSON.stringify(
-            { schemaVersion: 1, command: "board", project: result.projectName, columns, summary: { total: result.tasks.length } },
-            null,
-            2,
-          ),
-        );
-      } else {
-        writeOut(formatBoardText(result.tasks, result.projectName));
-      }
-      return EXIT_CODES.ok;
-    } catch (error) {
-      if (error instanceof TodoError) {
         writeErr(error.message);
         return EXIT_CODES.error;
       }
@@ -1447,23 +1369,7 @@ async function main(): Promise<ExitCode> {
     }
   }
 
-  if (opts.command === "insight") {
-    try {
-      const report = await runInsight();
-      if (opts.json) {
-        writeOut(JSON.stringify(report, null, 2));
-      } else {
-        writeOut(formatInsightText(report));
-      }
-      return EXIT_CODES.ok;
-    } catch (error) {
-      if (error instanceof InsightError) {
-        writeErr(error.message);
-        return EXIT_CODES.error;
-      }
-      throw error;
-    }
-  }
+
 
   // command === "status"
   const ctx = resolveContext(db, opts.root);
@@ -1500,10 +1406,8 @@ main().then(
       error instanceof NoteError ||
       error instanceof RecallError ||
       error instanceof SpecError ||
-      error instanceof StackError ||
       error instanceof BriefError ||
       error instanceof SkillError ||
-      error instanceof UiError ||
       error instanceof TodoError ||
       error instanceof RuleError ||
       error instanceof ScopeError

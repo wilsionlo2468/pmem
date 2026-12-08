@@ -19,7 +19,7 @@ const { DatabaseSync: DatabaseSyncCtor } = nodeRequire("node:sqlite") as typeof 
 type DatabaseSync = import("node:sqlite").DatabaseSync;
 
 export const DB_FILENAME = "pman.db";
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export interface ProjectRow {
   id: number;
@@ -162,7 +162,6 @@ CREATE TABLE IF NOT EXISTS tasks (
   status TEXT NOT NULL DEFAULT 'todo',
   priority TEXT NOT NULL DEFAULT 'normal',
   assignee TEXT NOT NULL DEFAULT '',
-  links TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -251,6 +250,12 @@ function migrate(db: DatabaseSync): void {
   }
   if (version < 4) {
     db.exec(MIGRATION_4);
+  }
+  if (version < 5) {
+    const cols = db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[];
+    if (cols.some((col) => col.name === "links")) {
+      db.exec("ALTER TABLE tasks DROP COLUMN links;");
+    }
   }
   if (version < SCHEMA_VERSION) {
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
@@ -450,7 +455,6 @@ export interface TaskRow {
   status: TaskStatus;
   priority: TaskPriority;
   assignee: string;
-  links: string;
   created_at: string;
   updated_at: string;
 }
@@ -480,15 +484,14 @@ export function insertTask(
     status: TaskStatus;
     priority: TaskPriority;
     assignee: string;
-    links: string;
   },
 ): TaskRow {
   const ts = nowIso();
   const result = db
     .prepare(
-      "INSERT INTO tasks (project_id, repo_id, title, status, priority, assignee, links, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO tasks (project_id, repo_id, title, status, priority, assignee, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .run(fields.projectId, fields.repoId, fields.title, fields.status, fields.priority, fields.assignee, fields.links, ts, ts);
+    .run(fields.projectId, fields.repoId, fields.title, fields.status, fields.priority, fields.assignee, ts, ts);
   const id = Number(result.lastInsertRowid);
   return db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as unknown as TaskRow;
 }

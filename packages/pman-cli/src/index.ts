@@ -9,7 +9,6 @@ export { listAll, buildLsReport, formatLsText, OUTPUT_SCHEMA_VERSION } from "./l
 export type { LsJsonReport } from "./ls.js";
 export { buildStatusReport, formatStatusText, type StatusJsonReport } from "./status.js";
 export { runRm, RmError, type RmOptions, type RmOutcome } from "./rm.js";
-export { buildShowReport, formatShowText, type ShowJsonReport } from "./show.js";
 export { runUpdate, formatUpdateText, type UpdateOptions, type UpdateEntry, type UpdateResult } from "./update.js";
 export { canPrompt, confirm, input, chooseProject, PromptError } from "./prompt.js";
 export type { ProjectChoice } from "./prompt.js";
@@ -30,10 +29,8 @@ export {
   type SpecCheckResult,
 } from "./specs.js";
 export type { SpecWithRepo } from "./db.js";
-export { runStack, StackError, formatStackText, type StackReport, type RepoStack, type ManifestInfo } from "./stack.js";
 export { runBrief, BriefError, formatBriefText, type BriefReport, type BriefNoteLine, type BriefSpecLine, type BriefRepoLine } from "./brief.js";
 export { runSkillInstall, SkillError, SKILL_TARGETS, MARKED_TARGETS, upsertMarkedSection, type SkillTarget, type SkillInstallResult } from "./skill.js";
-export { startUi, UiError, type UiOptions } from "./ui.js";
 export {
   runTodoAdd,
   runTodoList,
@@ -47,8 +44,7 @@ export {
 } from "./todos.js";
 export { runRuleAdd, runRuleList, runRuleRemove, runRulesExport, RuleError, formatRuleListText, formatRuleLine, type RuleListResult, type RulesExportResult } from "./rules.js";
 export { runSetup, SetupError, formatSetupText, type SetupResult, type SetupOptions, type SetupFileResult } from "./setup.js";
-export { runInsight, InsightError, formatInsightText, STALE_DAYS, STUCK_DAYS, type InsightReport, type InsightFinding, type FindingKind } from "./insight.js";
-export { buildLsReportWithStatus, formatLsTextWithStatus, collectProjectStatus, type LsLiveReport, type ProjectStatus } from "./ls.js";
+export { buildLsReportWithStatus, formatLsTextWithStatus, collectProjectStatus, runAttention, formatAttentionText, STALE_DAYS, STUCK_DAYS, type LsLiveReport, type ProjectStatus, type AttentionReport, type AttentionFinding, type FindingKind } from "./ls.js";
 export { TASK_STATUSES, TASK_PRIORITIES, type TaskStatus, type TaskPriority, type TaskRow, type TaskWithProject, type RuleRow, type RuleWithProject } from "./db.js";
 export { EXIT_CODES } from "./exit-codes.js";
 export type { ExitCode } from "./exit-codes.js";

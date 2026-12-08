@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs";
 import { openDb, getProjectById, listNotes, listSpecsByProject, listTasksByProject, listRulesByProject, type NoteKind, type NoteWithProject } from "./db.js";
 import { computeSpecStatuses } from "./specs.js";
-import { runStack } from "./stack.js";
 import { ScopeError, resolveScope } from "./scope.js";
 
 export type { ScopeError };
@@ -57,11 +56,6 @@ export interface BriefReport {
     missing: number;
     entries: BriefSpecLine[];
   };
-  stack: {
-    languages: string[];
-    frameworks: string[];
-    packageManagers: string[];
-  };
   tasks: {
     backlog: number;
     todo: number;
@@ -87,7 +81,7 @@ export interface BriefOptions {
   limit?: number;
 }
 
-/** One-command session-opener: registry + specs + drift + stack + memory. */
+/** One-command session-opener: registry + specs + drift + memory. */
 export function runBrief(opts: BriefOptions): BriefReport {
   const db = openDb();
   const scope = resolveScope(db, { project: opts.project, all: false, root: opts.root });
@@ -119,8 +113,6 @@ export function runBrief(opts: BriefOptions): BriefReport {
     })),
   };
 
-  const stackSummary = runStack({ project: scope.projectName ?? undefined, root: opts.root }).summary;
-
   const tasks = listTasksByProject(db, scope.projectId);
   const countBy = (status: string) => tasks.filter((task) => task.status === status).length;
   const doingTitles = tasks
@@ -150,11 +142,6 @@ export function runBrief(opts: BriefOptions): BriefReport {
     },
     repos,
     specs,
-    stack: {
-      languages: stackSummary.languages,
-      frameworks: stackSummary.frameworks,
-      packageManagers: stackSummary.packageManagers,
-    },
     tasks: {
       backlog: countBy("backlog"),
       todo: countBy("todo"),
@@ -213,13 +200,6 @@ export function formatBriefText(report: BriefReport): string {
       lines.push(`- [${spec.status}] ${spec.path}${title}`);
     }
   }
-
-  lines.push("");
-  lines.push("## Stack");
-  const { languages, frameworks, packageManagers } = report.stack;
-  lines.push(
-    `languages ${languages.length > 0 ? languages.join(", ") : "(none)"} | frameworks ${frameworks.length > 0 ? frameworks.join(", ") : "(none)"} | package managers ${packageManagers.length > 0 ? packageManagers.join(", ") : "(none)"}`,
-  );
 
   lines.push("");
   lines.push(
