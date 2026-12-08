@@ -1,8 +1,9 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { openDb, normalizePathKey, getProjectByName, upsertRepo, getRepoByPath, insertProject, countRepos } from "../src/db.js";
+import { openDb, normalizePathKey, getProjectByName, upsertRepo, getRepoByPath, insertProject, countRepos, SCHEMA_VERSION } from "../src/db.js";
 import type { DatabaseSync } from "node:sqlite";
 import { templateFor, isValidDate, DEFAULT_TEMPLATE } from "../src/template.js";
 import type { GitInfo } from "../src/git.js";
@@ -82,6 +83,63 @@ describe("db", () => {
     expect(repo!.url).toBe("https://y");
     expect(repo!.branch).toBe("dev");
     expect(repo!.project_name).toBe("demo");
+  });
+
+  test("migrates a real v1 database through to the current schema", () => {
+    // hand-build the exact v1 schema (projects + repos only, user_version=1)
+    const dbPath = join(tmp, "legacy-v1.db");
+    const require = createRequire(import.meta.url);
+    const { DatabaseSync: Raw } = require("node:sqlite") as { DatabaseSync: new (p: string) => import("node:sqlite").DatabaseSync };
+    const legacy = new Raw(dbPath);
+    legacy.exec(`
+      CREATE TABLE IF NOT EXISTS projects (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        description TEXT NOT NULL DEFAULT '',
+        start_date TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS repos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL,
+        path TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        url TEXT,
+        branch TEXT,
+        registered_at TEXT NOT NULL
+      );
+    `);
+    legacy.exec("PRAGMA user_version = 1");
+    legacy
+      .prepare("INSERT INTO projects (name, description, start_date, status, created_at, updated_at) VALUES ('legacy', 'old project', '2025-06-01', 'active', 'x', 'x')")
+      .run();
+    const legacyProject = legacy.prepare("SELECT id FROM projects WHERE name = 'legacy'").get() as { id: number };
+    legacy
+      .prepare("INSERT INTO repos (project_id, path, name, url, branch, registered_at) VALUES (?, 'C:/old', 'old-repo', 'https://x', 'main', 'x')")
+      .run(legacyProject.id);
+    legacy.close();
+
+    const db = openDb(dbPath);
+    openDbs.push(db);
+    const version = db.prepare("PRAGMA user_version").get() as { user_version: number | bigint };
+    expect(Number(version.user_version)).toBe(SCHEMA_VERSION);
+    // data survived
+    expect(getProjectByName(db, "legacy")!.start_date).toBe("2025-06-01");
+    const repo = db.prepare("SELECT * FROM repos WHERE name = 'old-repo'").get() as { name: string; url: string };
+    expect(repo.url).toBe("https://x");
+    // new tables usable
+    const note = db
+      .prepare("INSERT INTO notes (project_id, repo_id, kind, text, tags, source, created_at) VALUES (?, NULL, 'fact', 'still here', '', 'cli', 'x') RETURNING id")
+      .get(legacyProject.id) as { id: number };
+    expect(note.id).toBeGreaterThan(0);
+    const hit = db.prepare("SELECT text FROM notes_fts WHERE notes_fts MATCH ?").get('"still"*') as { text: string };
+    expect(hit.text).toBe("still here");
+    const specCount = db.prepare("SELECT COUNT(*) AS n FROM specs").get() as { n: number | bigint };
+    expect(Number(specCount.n)).toBe(0);
+    const taskCount = db.prepare("SELECT COUNT(*) AS n FROM tasks").get() as { n: number | bigint };
+    expect(Number(taskCount.n)).toBe(0);
   });
 
   test("normalizePathKey is case-insensitive on Windows only", () => {

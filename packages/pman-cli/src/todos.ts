@@ -42,6 +42,9 @@ export function runTodoAdd(opts: TodoAddOptions): TaskWithProject {
   const priority = normalizePriority(opts.priority);
 
   let project = opts.project === undefined ? undefined : getProjectByName(db, opts.project);
+  if (project === undefined && opts.project !== undefined) {
+    throw new TodoError(`Unknown project: ${opts.project}`);
+  }
   let repoId: number | null = null;
   if (project === undefined) {
     const ctx = getRepoByPath(db, resolve(opts.root ?? process.cwd()));

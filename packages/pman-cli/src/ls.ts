@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import { listProjects, listReposByProject, listTasksByProject, listSpecsByProject, type ProjectRow, type RepoRow } from "./db.js";
 import { resolveContext, NOT_REGISTERED_HINT } from "./context.js";
-import { inspectGitState } from "./git.js";
+import { inspectGitState, gitToplevel } from "./git.js";
 import { computeSpecStatuses } from "./specs.js";
 
 export const OUTPUT_SCHEMA_VERSION = 1 as const;
@@ -53,8 +53,15 @@ export interface ProjectStatus {
   lastActivity: string | null;
 }
 
-/** Live running status of one project: tasks, spec drift, git activity. */
-export async function collectProjectStatus(db: DatabaseSync, projectId: number, repos: RepoRow[]): Promise<ProjectStatus> {
+/** Live running status of one project: tasks, spec drift, git activity.
+ * Repos sharing a worktree (nested registrations) count once per invocation
+ * when `seenToplevels` is passed. */
+export async function collectProjectStatus(
+  db: DatabaseSync,
+  projectId: number,
+  repos: RepoRow[],
+  seenToplevels?: Set<string>,
+): Promise<ProjectStatus> {
   const tasks = listTasksByProject(db, projectId);
   const specEntries = computeSpecStatuses(listSpecsByProject(db, projectId));
   let reposMissing = 0;
@@ -66,6 +73,12 @@ export async function collectProjectStatus(db: DatabaseSync, projectId: number, 
       reposMissing++;
       continue;
     }
+    const toplevel = await gitToplevel(repo.path);
+    if (toplevel !== null && seenToplevels?.has(toplevel)) {
+      // nested registration of an already-counted worktree: skip
+      continue;
+    }
+    if (toplevel !== null) seenToplevels?.add(toplevel);
     const state = await inspectGitState(repo.path);
     if (state.dirtyFiles === null) dirtyUnknown = true;
     else dirtySum += state.dirtyFiles;
@@ -100,6 +113,7 @@ function statusLineText(status: ProjectStatus): string {
 export async function formatLsTextWithStatus(db: DatabaseSync, query?: string): Promise<string> {
   const { projects, reposByProject } = listAll(db);
   const currentRepoId = resolveContext(db).repo?.id;
+  const seenToplevels = new Set<string>();
   const lines: string[] = [];
   let repoCount = 0;
   let projectCount = 0;
@@ -109,7 +123,7 @@ export async function formatLsTextWithStatus(db: DatabaseSync, query?: string): 
     if (!keep) continue;
     projectCount++;
     lines.push(`${project.name}  [${project.status}]  since ${project.start_date}`);
-    lines.push(statusLineText(await collectProjectStatus(db, project.id, allRepos)));
+    lines.push(statusLineText(await collectProjectStatus(db, project.id, allRepos, seenToplevels)));
     for (const repo of repos) {
       repoCount++;
       const marker = repo.id === currentRepoId ? "  (current)" : "";
@@ -132,6 +146,7 @@ export async function buildLsReportWithStatus(db: DatabaseSync, query?: string):
   const { projects, reposByProject } = listAll(db);
   const mapped: LsLiveReport["projects"] = [];
   let repoCount = 0;
+  const seenToplevels = new Set<string>();
   for (const project of projects) {
     const allRepos = reposByProject.get(project.id) ?? [];
     const { keep, repos } = filterForQuery(project, allRepos, query);
@@ -142,7 +157,7 @@ export async function buildLsReportWithStatus(db: DatabaseSync, query?: string):
       description: project.description,
       startDate: project.start_date,
       status: project.status,
-      live: await collectProjectStatus(db, project.id, allRepos),
+      live: await collectProjectStatus(db, project.id, allRepos, seenToplevels),
       repos: repos.map((repo) => ({
         name: repo.name,
         url: repo.url,

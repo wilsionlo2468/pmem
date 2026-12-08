@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { openDb, listTasksByProject, listSpecsByProject } from "./db.js";
 import { listAll } from "./ls.js";
-import { inspectGitState } from "./git.js";
+import { inspectGitState, gitToplevel } from "./git.js";
 import { computeSpecStatuses } from "./specs.js";
 
 export class InsightError extends Error {}
@@ -49,6 +49,7 @@ function daysSince(date: string): number {
 export async function runInsight(): Promise<InsightReport> {
   const db = openDb();
   const findings: InsightFinding[] = [];
+  const seenToplevels = new Set<string>();
   const { projects, reposByProject } = listAll(db);
   for (const project of projects) {
     const repos = reposByProject.get(project.id) ?? [];
@@ -86,7 +87,13 @@ export async function runInsight(): Promise<InsightReport> {
         });
         continue;
       }
+      const toplevel = await gitToplevel(repo.path);
+      if (toplevel !== null && seenToplevels.has(toplevel)) {
+        // nested registration of an already-reported worktree: skip
+        continue;
+      }
       const state = await inspectGitState(repo.path);
+      if (toplevel !== null) seenToplevels.add(toplevel);
       if (state.dirtyFiles !== null && state.dirtyFiles > 0) {
         findings.push({
           kind: "dirty",

@@ -54,7 +54,7 @@ export interface GitState {
   dirtyFiles: number | null;
   /** Commits ahead of the upstream branch, null when no upstream. */
   ahead: number | null;
-  /** Commits behind the upstream branch, null when no upstream. */
+  /** Commits behind of the upstream branch, null when no upstream. */
   behind: number | null;
   /** Date (YYYY-MM-DD) of HEAD. */
   lastCommitDate: string | null;
@@ -69,6 +69,14 @@ export const EMPTY_GIT_STATE: GitState = {
   lastCommitDate: null,
   lastCommitSubject: null,
 };
+
+/** Stable identity of a worktree (case-folded on Windows) for dedup. */
+export async function gitToplevel(dir: string): Promise<string | null> {
+  const toplevel = await git(dir, ["rev-parse", "--show-toplevel"]);
+  if (toplevel === null) return null;
+  const resolved = toplevel.replace(/\//g, process.platform === "win32" ? "\\" : "/");
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
 
 /** Live worktree state for a registered repo. Nulls mean "unknown". */
 export async function inspectGitState(dir: string): Promise<GitState> {

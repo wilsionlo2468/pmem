@@ -1,9 +1,23 @@
-import { openDb, getRepoByPath, getProjectByName, insertNote, getNoteById, deleteNote, NOTE_KINDS, NOTE_SOURCES, type NoteKind, type NoteSource, type NoteWithProject } from "./db.js";
+import { openDb, getRepoByPath, getProjectByName, insertProject, insertNote, getNoteById, deleteNote, NOTE_KINDS, NOTE_SOURCES, type NoteKind, type NoteSource, type NoteWithProject, type ProjectRow } from "./db.js";
 import { resolve } from "node:path";
 
 export type { NoteWithProject };
 
 export class NoteError extends Error {}
+
+/** Fallback project for captures made outside any registered repo. */
+const INBOX_PROJECT = "inbox";
+
+function inboxProject(db: ReturnType<typeof openDb>): ProjectRow {
+  const existing = getProjectByName(db, INBOX_PROJECT);
+  if (existing) return existing;
+  return insertProject(db, {
+    name: INBOX_PROJECT,
+    description: "Quick captures made outside any registered repo",
+    start_date: new Date().toISOString().slice(0, 10),
+    status: "active",
+  });
+}
 
 export interface NoteAddOptions {
   text: string;
@@ -44,6 +58,9 @@ export function runNoteAdd(opts: NoteAddOptions): NoteWithProject {
   }
 
   let project = opts.project === undefined ? undefined : getProjectByName(db, opts.project);
+  if (project === undefined && opts.project !== undefined) {
+    throw new NoteError(`Unknown project: ${opts.project}`);
+  }
   let repoId: number | null = null;
   if (project === undefined) {
     const ctx = getRepoByPath(db, resolve(opts.root ?? process.cwd()));
@@ -53,9 +70,8 @@ export function runNoteAdd(opts: NoteAddOptions): NoteWithProject {
     }
   }
   if (project === undefined) {
-    throw new NoteError(
-      "Cannot determine project: run inside a registered repo, or pass --project <name> (create the project first with `pman init`).",
-    );
+    // quick capture works anywhere: land in the inbox project
+    project = inboxProject(db);
   }
 
   const tags = normalizeTags(opts.tags).join(",");

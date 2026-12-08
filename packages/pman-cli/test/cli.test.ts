@@ -348,17 +348,21 @@ describe("pman cli", () => {
     expect(unknown.stderr).toContain("Unknown project");
   });
 
-  test("note add without project context exits 2; explicit --project works", async () => {
+  test("note add without context lands in inbox; unknown --project exits 2", async () => {
     const dir = await makeRepo("orphan");
     const noContext = await pman(["note", "add", "some memory"], dir);
-    expect(noContext.exitCode).toBe(2);
-    expect(noContext.stderr).toContain("Cannot determine project");
+    expect(noContext.exitCode).toBe(0);
+    expect(noContext.stdout).toContain("project inbox");
 
     await pman(["init", "--yes"], dir);
     await mkdir(join(work, "elsewhere"), { recursive: true });
     const explicit = await pman(["note", "add", "orphan memory", "--project", "orphan", "--root", dir], join(work, "elsewhere"));
     expect(explicit.exitCode).toBe(0);
     expect(explicit.stdout).toContain("project orphan");
+
+    const ghost = await pman(["note", "add", "lost memory", "--project", "ghost", "--root", dir], join(work, "elsewhere"));
+    expect(ghost.exitCode).toBe(2);
+    expect(ghost.stderr).toContain("Unknown project: ghost");
   });
 
   test("note add rejects unknown kind; note rm respects --yes and missing ids", async () => {
@@ -1046,6 +1050,42 @@ describe("pman setup (v0.7 consolidation)", () => {
     const result = await pman(["setup", "--target", "stuff", "--yes"], dir);
     expect(result.exitCode).toBe(2);
     expect(result.stderr).toContain("Unknown agent target: stuff");
+  });
+});
+
+describe("pman polish: inbox capture and worktree dedup", () => {
+  test("quick capture lands in inbox when outside registered repos", async () => {
+    const dir = await makeRepo("nowhere"); // git repo, intentionally NOT registered
+    const first = await pman(["n", "captured without a home", "--json"], dir);
+    expect(first.exitCode).toBe(0);
+    const note = JSON.parse(first.stdout) as { command: string; note: { text: string; project: string } };
+    expect(note.note.project).toBe("inbox");
+    expect(note.note.text).toBe("captured without a home");
+    const second = await pman(["n", "another one", "--json"], dir);
+    const again = JSON.parse(second.stdout) as { note: { project: string } };
+    expect(again.note.project).toBe("inbox");
+    const ls = await pman(["ls", "--json"], dir);
+    const report = JSON.parse(ls.stdout) as { projects: { name: string }[] };
+    expect(report.projects.map((p) => p.name)).toContain("inbox");
+  });
+
+  test("insight dedupes nested registrations of the same worktree", async () => {
+    const dir = await makeRepo("outerproj");
+    await pman(["init", "--yes"], dir);
+    const inner = join(dir, "sub");
+    await mkdir(inner, { recursive: true });
+    await pman(["init", "--project", "innerproj", "--yes"], inner);
+    await writeFile(join(dir, "dirty.txt"), "uncommitted\n", "utf8");
+
+    const result = await pman(["insight", "--json"], dir);
+    expect(result.exitCode).toBe(0);
+    const report = JSON.parse(result.stdout) as {
+      findings: { kind: string; project: string; target: string }[];
+    };
+    const dirty = report.findings.filter((finding) => finding.kind === "dirty");
+    // the shared worktree is reported once, not once per nested registration
+    expect(dirty).toHaveLength(1);
+    expect(report.findings.filter((finding) => finding.kind === "dirty" && finding.project === "outerproj")).toHaveLength(0);
   });
 });
 

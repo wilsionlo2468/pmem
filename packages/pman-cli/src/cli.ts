@@ -133,7 +133,8 @@ Session opener:
 Quick capture:
   n <text> [--kind K] [--tags a,b]
          Alias for: pman note add <text>. The shortest way to record a
-         thought against the current project.
+         thought. Works anywhere: outside a registered repo it lands in the
+         inbox project (created on first use).
 
 Write back (during a session):
   note add [<text>] [--kind K] [--tags a,b] [--source S]
