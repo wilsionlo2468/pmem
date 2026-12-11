@@ -1,5 +1,16 @@
 # pman-cli
 
+## 0.2.1
+
+### Patch Changes
+
+- bec0b94: Docs accuracy pass: generated agent docs and CHANGELOG.
+
+  The generated agent skill docs (`pman skill install` / `pman setup`) now list only `decision` and `fact` as note kinds and mark `event`/`say` as legacy, matching the v0.10 gate (`note add --kind event` exits 2). The README now states which commands write files into a repo (`skill install`, `rules export`, `setup`): the registry itself never does. Adds `CHANGELOG.md` (history reconstructed back to 0.1.0) to the package.
+
+- bec0b94: `pman ls` now shows the real worktree state of every project when two projects register the same worktree (for example a monorepo root and one of its packages). The first project listed used to claim the worktree, and the others showed `activity: unknown` with no uncommitted-file count. `ls --attention` is unchanged: it still reports one finding per worktree.
+- bec0b94: `pman rm --project` now deletes the whole project: its notes, tasks, specs and rules are removed with it instead of staying in the database as invisible rows. The same guard now covers re-init: moving a repo to another project keeps the source project when it still has recorded state, instead of dropping it and orphaning that state. Only empty shells (no repos, no notes, no tasks, no specs, no rules) are dropped automatically.
+
 ## 0.2.0
 
 ### Minor Changes
