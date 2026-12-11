@@ -38,7 +38,7 @@ import { runRuleAdd, runRuleList, runRuleRemove, runRulesExport, RuleError, form
 import { runSetup, SetupError, formatSetupText } from "./setup.js";
 import { isInteractive, selectList, openInEditor, stripTemplateComments } from "./interactive.js";
 import { ScopeError } from "./scope.js";
-import { NOTE_KINDS, NOTE_SOURCES, getSpecById, getTaskById, getRuleById, getProjectByName, countRepos, countNotesByProject, listTasksByProject, listSpecsByProject, listRulesByProject, deleteProject, type NoteKind, type NoteSource } from "./db.js";
+import { NOTE_KINDS, NOTE_SOURCES, getSpecById, getTaskById, getRuleById, getProjectByName, isEmptyShell, deleteProject, type NoteKind, type NoteSource } from "./db.js";
 import { canPrompt, confirm } from "./prompt.js";
 import { EXIT_CODES, type ExitCode } from "./exit-codes.js";
 
@@ -1182,13 +1182,7 @@ async function main(): Promise<ExitCode> {
     // with the move path in init.
     if (outcome.kind === "repo" && outcome.repo) {
       const projectId = outcome.repo.projectId;
-      if (
-        countRepos(db, projectId) === 0 &&
-        countNotesByProject(db, projectId) === 0 &&
-        listTasksByProject(db, projectId).length === 0 &&
-        listSpecsByProject(db, projectId).length === 0 &&
-        listRulesByProject(db, projectId).length === 0
-      ) {
+      if (isEmptyShell(db, projectId)) {
         deleteProject(db, projectId);
         if (!opts.json) writeErr(`Project ${outcome.repo.project} had nothing left and was removed.`);
       }

@@ -12,4 +12,5 @@ This repo uses [Changesets](https://github.com/changesets/changesets) for versio
 ## Rules
 
 - Every user-visible change ships with a changeset.
+- Changelogs are generated: `changeset version` turns each changeset's summary into a release note in the package's `CHANGELOG.md` (`packages/<name>/CHANGELOG.md`). Write the summary for end users - its first line is the entry they read.
 - Breaking changes to a package's documented contract (exit codes, `--json` shape, `schemaVersion`) must be a `major` bump.

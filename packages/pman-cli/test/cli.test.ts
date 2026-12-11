@@ -970,6 +970,30 @@ describe("pman polish: inbox capture and worktree dedup", () => {
     expect(dirty).toHaveLength(1);
     expect(report.findings.filter((finding) => finding.kind === "dirty" && finding.project === "outerproj")).toHaveLength(0);
   });
+
+  test("ls shows each project's own worktree state when projects share a worktree", async () => {
+    const dir = await makeRepo("sharedroot");
+    await pman(["init", "--yes"], dir);
+    const inner = join(dir, "sub");
+    await mkdir(inner, { recursive: true });
+    // sorts before "sharedroot", so it is listed first and used to claim the worktree
+    await pman(["init", "--project", "aaa-fragment", "--yes"], inner);
+    await writeFile(join(dir, "dirty.txt"), "uncommitted\n", "utf8");
+
+    const result = await pman(["ls", "--json"], dir);
+    expect(result.exitCode).toBe(0);
+    const report = JSON.parse(result.stdout) as {
+      projects: { name: string; live: { dirtyFiles: number | null; lastActivity: string | null } }[];
+    };
+    expect(report.projects.map((project) => project.name)).toEqual(["aaa-fragment", "sharedroot"]);
+    for (const project of report.projects) {
+      // both projects register the same worktree: neither falls back to "unknown"
+      expect(project.live.dirtyFiles).toBe(1);
+      expect(project.live.lastActivity).toBe("2026-01-15");
+    }
+    const text = await pman(["ls"], dir);
+    expect(text.stdout).not.toContain("activity: unknown");
+  });
 });
 
 describe("pman v0.9: ls live status, ls --attention, quick capture", () => {
@@ -1187,5 +1211,53 @@ describe("pman 0.1.2 regressions", () => {
       projects: { name: string }[];
     };
     expect(after.projects.map((p) => p.name)).not.toContain("rmshell");
+  });
+});
+
+describe("pman 0.2.1 regressions: project deletion is total", () => {
+  test("rm --project removes the project's notes/tasks/specs/rules with it", async () => {
+    const dir = await makeRepo("fullwipe");
+    await mkdir(join(dir, "docs"), { recursive: true });
+    await writeFile(join(dir, "docs", "s.md"), "# S\n", "utf8");
+    await pman(["init", "--yes"], dir);
+    await pman(["note", "add", "note in fullwipe"], dir);
+    await pman(["todo", "add", "task in fullwipe"], dir);
+    await pman(["spec", "add", "docs/s.md"], dir);
+    await pman(["rule", "add", "rule in fullwipe"], dir);
+
+    const removed = await pman(["rm", "--project", "fullwipe", "--yes"], dir);
+    expect(removed.exitCode).toBe(0);
+
+    // nothing stays behind as invisible rows
+    const recall = await pman(["recall", "--all"], dir);
+    expect(recall.stdout).toContain("0 note(s)");
+    const todos = await pman(["todo", "ls", "--all"], dir);
+    expect(todos.stdout).not.toContain("task in fullwipe");
+    const specs = JSON.parse((await pman(["spec", "ls", "--all", "--json"], dir)).stdout) as {
+      summary: { count: number };
+    };
+    expect(specs.summary.count).toBe(0);
+    const rules = await pman(["rule", "ls", "--all"], dir);
+    expect(rules.stdout).not.toContain("rule in fullwipe");
+    const list = JSON.parse((await pman(["ls", "--json"], dir)).stdout) as {
+      projects: { name: string }[];
+    };
+    expect(list.projects.map((p) => p.name)).not.toContain("fullwipe");
+  });
+
+  test("moving the last repo away keeps a source project that has recorded state", async () => {
+    const dir = await makeRepo("keepsrc");
+    await pman(["init", "--yes"], dir);
+    await pman(["note", "add", "stays with the project"], dir);
+    await pman(["init", "--project", "movetarget", "--yes"], dir);
+
+    const list = JSON.parse((await pman(["ls", "--json"], dir)).stdout) as {
+      projects: { name: string }[];
+    };
+    const names = list.projects.map((p) => p.name);
+    expect(names).toContain("movetarget");
+    expect(names).toContain("keepsrc");
+    const recall = await pman(["recall", "stays", "--project", "keepsrc"], dir);
+    expect(recall.stdout).toContain("stays with the project");
   });
 });

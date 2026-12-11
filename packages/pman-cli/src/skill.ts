@@ -77,7 +77,8 @@ snapshot at the end of this file.
 ## Record what matters (curated memory, not a chat log)
 
 - \`pman note add "<text>" --kind decision --source agent [--tags a,b]\`
-- kinds: decision (the why), fact (convention/constraint), event (what happened), say (what someone said)
+- kinds: decision (the why), fact (convention/constraint). event/say are legacy:
+  existing notes stay recallable, but note add no longer accepts them
 
 ## Specs are hash-gated
 

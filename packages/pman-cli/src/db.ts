@@ -347,8 +347,26 @@ export function deleteRepo(db: DatabaseSync, id: number): void {
 }
 
 export function deleteProject(db: DatabaseSync, id: number): void {
+  // full delete: everything scoped to the project goes with it. The notes
+  // triggers keep notes_fts in sync; nothing is left as orphan rows.
+  db.prepare("DELETE FROM specs WHERE project_id = ?").run(id);
+  db.prepare("DELETE FROM tasks WHERE project_id = ?").run(id);
+  db.prepare("DELETE FROM rules WHERE project_id = ?").run(id);
+  db.prepare("DELETE FROM notes WHERE project_id = ?").run(id);
   db.prepare("DELETE FROM repos WHERE project_id = ?").run(id);
   db.prepare("DELETE FROM projects WHERE id = ?").run(id);
+}
+
+/** True when a project has no repos and no recorded state (notes, tasks,
+ * specs, rules): deleting it loses nothing. */
+export function isEmptyShell(db: DatabaseSync, id: number): boolean {
+  return (
+    countRepos(db, id) === 0 &&
+    countNotesByProject(db, id) === 0 &&
+    listTasksByProject(db, id).length === 0 &&
+    listSpecsByProject(db, id).length === 0 &&
+    listRulesByProject(db, id).length === 0
+  );
 }
 
 export interface SpecRow {

@@ -25,6 +25,8 @@ jobs:
           cache: npm
           registry-url: https://registry.npmjs.org
       - run: npm ci
+      # dist/ is gitignored, so the tarball has no bin file without a build
+      - run: npm run build
       - uses: changesets/action@v1
         with:
           version: npm run version-packages

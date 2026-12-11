@@ -16,6 +16,12 @@ traceable event (`file:line:column`).
 
 ## Install
 
+> **Not published yet.** The package is `private`, so `npm i -D todo-ratchet`
+> and `npx todo-ratchet` fail until it ships. Until then, build this monorepo
+> (`npm install`, `npm run build --workspace todo-ratchet`) and run
+> `node packages/todo-ratchet/dist/cli.js <command>` wherever these docs say
+> `todo-ratchet <command>`.
+
 ```bash
 npm i -D todo-ratchet
 # or run directly
