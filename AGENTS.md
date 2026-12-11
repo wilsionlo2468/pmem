@@ -22,7 +22,8 @@ snapshot at the end of this file.
 ## Record what matters (curated memory, not a chat log)
 
 - `pman note add "<text>" --kind decision --source agent [--tags a,b]`
-- kinds: decision (the why), fact (convention/constraint), event (what happened), say (what someone said)
+- kinds: decision (the why), fact (convention/constraint). event/say are legacy:
+  existing notes stay recallable, but note add no longer accepts them
 
 ## Specs are hash-gated
 
@@ -40,7 +41,7 @@ snapshot at the end of this file.
 status: active | started 2026-12-04
 
 ## Repos (1)
-- pmem (no remote) [main] - c:\users\wilsonlo\downloads\dev\test\pmem
+- pmem https://github.com/wilsionlo2468/pmem.git [main] - c:\users\wilsonlo\downloads\dev\test\pmem
 
 ## Specs (12; 0 changed, 0 missing)
 - [ok] docs/specs/agent-skills.md - Agent skills: sync project state into agent sessions
@@ -66,9 +67,9 @@ status: active | started 2026-12-04
 - #15 [decision] 2026-12-08 capture from repo root while distracted (human)
 - #13 [decision] 2026-12-08 quick capture test via n alias (human)
 - #2 [decision] 2026-12-04 Plan: add agent-facing skill docs so agents sync project state at session start (pman brief / SKILL.md); spec registered as docs/specs/agent-skills.md #agent #skills #session-sync (human)
-- #4 [fact] 2026-12-04 Dogfood findings 2026-12-04: (1) FIXED sbom named workspace lockfile entries by path - now uses entry.name. (2) stack does not recurse into workspaces - root package.json only; propose --deep walk of packages/*. (3) sbom has no dev/prod filter - private monorepo emits 323 dev-dep components; propose --prod or devDeps exclusion. (4) spec add accepts multiple paths (works well); a directory/glob mode would help bulk onboarding. #dogfood #improvements (agent)
-- #16 [event] 2026-12-08 Shipped pman v0.9.1 polish: n quick capture works anywhere (inbox project fallback, explicit unknown --project still errors), insight/ls dedupe nested worktree registrations by git toplevel (dirty findings 4 to 1 in dogfood), real v1-to-v4 migration test. 72 tests green. #v0-9-1-polish (agent)
-- #14 [event] 2026-12-08 Shipped pman v0.9: ls upgraded to live running status per project, pman insight cross-project attention list (drift/dirty/unpushed/behind/stale/stuck, deterministic thresholds 90d/14d), pman n quick-capture alias. Positioning: personal local project manager (capture fast, status at a glance, meaningful insight). 69 tests green. #v0-9-insight (agent)
+- #24 [fact] 2026-12-11 Fixed 2026-12-11 (working tree, PR to follow): rm --project is now a total delete - specs/tasks/rules/notes rows go with the project (db.deleteProject), guarded by a shared db.isEmptyShell helper; init's move path now keeps a source project that still has recorded state instead of dropping it and orphaning that state. Spec v0.1-registry amended (rm full delete, acceptance 4), specs #2 re-baselined; regression tests added (rm --project wipe, move keeps recorded source). Together with the pending changeset: repo-lens join.sep CI fix, release.yml build step, ls per-project worktree dedup, docs pass + CHANGELOG backfill, registry cleaned to the single pmem project. #rm #registry #fixes (agent)
+- #23 [fact] 2026-12-10 Fixes 2026-12-10 (in the working tree, not committed or pushed yet): (1) repo-lens test used join.sep, the type error that kept every CI run on main red - fixed with dirname(); (2) release.yml now runs npm run build before changeset publish; CI publishing still needs an npm trusted publisher for pman-cli (last run: E404 on PUT, provenance generation itself worked); (3) pman ls dedupes worktrees per project, so a project sharing a worktree no longer shows activity unknown (ls --attention unchanged; spec v0.9.1 amended, specs #11 and #12 re-baselined). Same change set: docs accuracy pass, agent docs regenerated, CHANGELOG.md reconstructed back to 0.1.0, changeset changelog enabled, registry reduced to the single pmem project with its origin URL. Local: 151 tests green, typecheck and lint:pkg clean; CI not re-run. Known, not fixed: pman rm --project removes only the project and repo rows - its notes and tasks stay in the database as invisible rows. #fixes #ci #release #ls (agent)
+- #22 [fact] 2026-12-08 Committed pman v0.10 trim on main (2a1e9b8, 2026-12-08): ui/stack/board+TUI/insight/show/links removed, schema v5, ls --attention, todo ls --board, soft-deprecated event/say kinds, two-layer help. Specs re-baselined (12 ok), 78 tests green. Next: changeset version on publish flow. #trim-v0-10-commit (agent)
 
 ## Session write-back contract
 - record state: pman note add "<text>" --kind decision --source agent

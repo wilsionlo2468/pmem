@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { openDb, getProjectByName, getRepoByPath, insertProject, upsertRepo, normalizePathKey, countRepos, deleteProject } from "./db.js";
+import { openDb, getProjectByName, getRepoByPath, insertProject, upsertRepo, normalizePathKey, isEmptyShell, deleteProject } from "./db.js";
 import { inspectGit } from "./git.js";
 import { templateFor, isValidDate } from "./template.js";
 import type { ProjectRow, RepoRow } from "./db.js";
@@ -87,7 +87,8 @@ export async function runInit(opts: InitOptions): Promise<InitOutcome> {
     throw new InitError("Refusing to run non-interactive init without --yes (template defaults would be applied silently).");
   }
 
-  // when the repo moves to another project, drop a source project left empty
+  // when the repo moves to another project, drop a source project left with
+  // nothing: no repos and no recorded state (notes/tasks/specs/rules)
   const previousProjectId = existingRepo && moved ? existingRepo.project_id : undefined;
   const repo = upsertRepo(db, {
     pathKey: normalizePathKey(dir),
@@ -96,7 +97,7 @@ export async function runInit(opts: InitOptions): Promise<InitOutcome> {
     url: gitInfo.url,
     branch: gitInfo.branch,
   });
-  if (previousProjectId !== undefined && previousProjectId !== project.id && countRepos(db, previousProjectId) === 0) {
+  if (previousProjectId !== undefined && previousProjectId !== project.id && isEmptyShell(db, previousProjectId)) {
     deleteProject(db, previousProjectId);
   }
 

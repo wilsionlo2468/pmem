@@ -20,6 +20,12 @@ not have**, and code that drifted away from what the docs say. The next session
 
 ## Install
 
+> **Not published yet.** The package is `private`, so `npm i -D repo-lens` and
+> `npx repo-lens` fail until it ships. Until then, build this monorepo
+> (`npm install`, `npm run build --workspace repo-lens`) and run
+> `node packages/repo-lens/dist/cli.js <command>` wherever these docs say
+> `repo-lens <command>`.
+
 ```bash
 npm i -D repo-lens
 # or run directly

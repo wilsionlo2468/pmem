@@ -1,6 +1,6 @@
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { scanContracts } from "../src/scan.js";
 import { claimId } from "../src/extract/types.js";
@@ -17,7 +17,7 @@ afterEach(async () => {
 
 async function write(relPath: string, content: string): Promise<void> {
   const abs = join(root, relPath);
-  await mkdir(abs.slice(0, abs.lastIndexOf(join.sep)), { recursive: true });
+  await mkdir(dirname(abs), { recursive: true });
   await writeFile(abs, content);
 }
 
