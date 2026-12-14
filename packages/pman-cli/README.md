@@ -230,7 +230,7 @@ laptop and in CI:
 - uses: actions/setup-node@v7
   with:
     node-version: 22
-- run: npx --yes pman-cli@0.3.0 spec check --ci
+- run: npx --yes pman-cli@1.0.0 spec check --ci
 ```
 
 Pin the version. The gate never runs evidence: whether a test really proves

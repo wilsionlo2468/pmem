@@ -104,7 +104,7 @@ function statusLineText(status: ProjectStatus): string {
   const parts = [
     `${status.reposTotal} repo${status.reposTotal === 1 ? "" : "s"}${status.reposMissing > 0 ? ` (${status.reposMissing} missing)` : ""}`,
     `tasks: ${status.openTasks} open${status.doingTasks > 0 ? `, ${status.doingTasks} doing` : ""}`,
-    status.specsTotal > 0 ? `specs: ${status.specsTotal}, drift ${status.specDrift}` : null,
+    status.specsTotal > 0 ? `documents: ${status.specsTotal}, drift ${status.specDrift}` : null,
     `activity: ${status.lastActivity ?? "unknown"}`,
     status.dirtyFiles !== null && status.dirtyFiles > 0 ? `${status.dirtyFiles} uncommitted` : null,
   ].filter(Boolean);

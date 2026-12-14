@@ -476,7 +476,7 @@ describe("pman spec", () => {
     expect(updated.stdout).toContain("Re-baselined spec #1");
     const list = await pman(["spec", "ls", "--documents"], dir);
     expect(list.stdout).toMatch(/#1\s+\[ok\]\s+docs\/spec\.md/);
-    expect(list.stdout).toContain("Total: 1 spec(s)");
+    expect(list.stdout).toContain("Total: 1 document(s)");
   });
 
   test("spec ls --documents flags a missing file; the gate is not about registered documents", async () => {
@@ -515,7 +515,7 @@ describe("pman spec", () => {
     expect(report.command).toBe("spec-rm");
     expect(report.removed.path).toBe("docs/spec.md");
     const list = await pman(["spec", "ls", "--documents"], dir);
-    expect(list.stdout).toContain("No specs registered");
+    expect(list.stdout).toContain("No documents registered");
   });
 });
 

@@ -246,15 +246,15 @@ export function formatSpecListText(result: SpecListResult): string {
   const lines: string[] = [];
   const scopeLabel = result.projectName === null ? "all projects" : `project ${result.projectName}`;
   if (result.entries.length === 0) {
-    lines.push(`No specs registered for ${scopeLabel}.`);
+    lines.push(`No documents registered for ${scopeLabel}.`);
     lines.push("Register one with: pman spec add <path> (run inside a registered repo)");
     return lines.join("\n");
   }
-  lines.push(`Specs for ${scopeLabel}${result.query ? ` (filter: ${result.query})` : ""}:`);
+  lines.push(`Registered documents for ${scopeLabel}${result.query ? ` (filter: ${result.query})` : ""}:`);
   for (const entry of result.entries) lines.push(`  ${formatSpecLine(entry)}`);
   const changed = result.entries.filter((entry) => entry.status === "changed").length;
   const missing = result.entries.filter((entry) => entry.status === "missing").length;
-  lines.push(`Total: ${result.entries.length} spec(s)${changed > 0 ? `, ${changed} changed` : ""}${missing > 0 ? `, ${missing} missing` : ""}`);
+  lines.push(`Total: ${result.entries.length} document(s)${changed > 0 ? `, ${changed} changed` : ""}${missing > 0 ? `, ${missing} missing` : ""}`);
   return lines.join("\n");
 }
 
