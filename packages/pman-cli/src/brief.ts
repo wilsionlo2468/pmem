@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { openDb, getProjectById, listNotes, listSpecsByProject, listTasksByProject, listRulesByProject, type NoteKind, type NoteWithProject } from "./db.js";
 import { computeSpecStatuses } from "./specs.js";
+import { evaluateGate, formatGateFindingLines, suggestFix, type GateFinding } from "./specgate.js";
 import { ScopeError, resolveScope } from "./scope.js";
 
 export type { ScopeError };
@@ -39,6 +40,16 @@ export interface BriefSpecLine {
   status: "ok" | "changed" | "missing";
 }
 
+export interface BriefSpecCheck {
+  blockers: GateFinding[];
+  warnings: GateFinding[];
+  /** At most three fixes, one per finding, blockers first. */
+  next: string[];
+  /** Requirement ID to title, for rendering findings in text. */
+  titles: Record<string, string>;
+  summary: { requirements: number; p0: number; verified: number };
+}
+
 export interface BriefReport {
   schemaVersion: 1;
   command: "brief";
@@ -49,6 +60,7 @@ export interface BriefReport {
     status: string;
   };
   repos: BriefRepoLine[];
+  /** Legacy key: registered documents. Specs in the repo live under `specCheck`. */
   specs: {
     total: number;
     ok: number;
@@ -56,6 +68,7 @@ export interface BriefReport {
     missing: number;
     entries: BriefSpecLine[];
   };
+  specCheck: BriefSpecCheck;
   tasks: {
     backlog: number;
     todo: number;
@@ -81,8 +94,8 @@ export interface BriefOptions {
   limit?: number;
 }
 
-/** One-command session-opener: registry + specs + drift + memory. */
-export function runBrief(opts: BriefOptions): BriefReport {
+/** One-command session-opener: registry + specs + gate + memory. */
+export async function runBrief(opts: BriefOptions): Promise<BriefReport> {
   const db = openDb();
   const scope = resolveScope(db, { project: opts.project, all: false, root: opts.root });
   if (scope.projectId === undefined) {
@@ -121,6 +134,31 @@ export function runBrief(opts: BriefOptions): BriefReport {
     .map((task) => `#${task.id} ${task.title}`);
   const ruleCount = listRulesByProject(db, scope.projectId).length;
 
+  // The spec gate runs on the project's repos; the registry only adds the
+  // "no task" detail (open tasks mention a requirement ID in their title).
+  const gate = await evaluateGate({
+    label: project.name,
+    project: project.name,
+    repos: scope.repos.map((repo) => ({ name: repo.name, path: repo.path })),
+  });
+  const openTasks = tasks.filter((task) => task.status !== "done");
+  const mentioned = (id: string) => openTasks.some((task) => new RegExp(`\\b${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(task.title));
+  const withTaskHint = (finding: GateFinding): GateFinding =>
+    finding.requirement !== null && (finding.kind === "p0-open" || finding.kind === "evidence") && !mentioned(finding.requirement)
+      ? { ...finding, detail: `${finding.detail}, no task` }
+      : finding;
+  const specCheck: BriefSpecCheck = {
+    blockers: gate.findings.filter((finding) => finding.level === "block").map(withTaskHint),
+    warnings: gate.findings.filter((finding) => finding.level === "warn"),
+    next: [],
+    titles: Object.fromEntries(gate.parsed.requirements.map((requirement) => [requirement.id, requirement.title])),
+    summary: { requirements: gate.summary.requirements, p0: gate.summary.p0, verified: gate.summary.verified },
+  };
+  specCheck.next = [...specCheck.blockers, ...specCheck.warnings]
+    .map((finding) => suggestFix(finding, scope.repos.length > 1))
+    .filter((fix): fix is string => fix !== null)
+    .slice(0, 3);
+
   const fetched = listNotes(db, { projectId: scope.projectId, limit: 200 });
   const sorted = [...fetched].sort((a, b) => {
     const kindDiff = KIND_PRIORITY[a.kind] - KIND_PRIORITY[b.kind];
@@ -150,6 +188,7 @@ export function runBrief(opts: BriefOptions): BriefReport {
       doingTitles,
     },
     rules: { count: ruleCount },
+    specCheck,
     notes,
     writeBack: WRITE_BACK_CONTRACT,
   };
@@ -191,10 +230,23 @@ export function formatBriefText(report: BriefReport): string {
   }
 
   lines.push("");
+  const gate = report.specCheck;
+  const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+  const target = (finding: GateFinding): string => {
+    if (finding.requirement === null) return finding.repo;
+    const title = gate.titles[finding.requirement] ?? "";
+    return title.length > 0 ? `${finding.requirement} ${title}` : finding.requirement;
+  };
+  const gateHead = `${plural(gate.blockers.length, "blocker")}, ${plural(gate.warnings.length, "warning")}; ${plural(gate.summary.requirements, "requirement")}, ${gate.summary.p0} P0`;
+  lines.push(`## Spec check (${gateHead})`);
+  lines.push(...formatGateFindingLines([...gate.blockers, ...gate.warnings], target));
+  for (const fix of gate.next) lines.push(`  next:  ${fix}`);
+
+  lines.push("");
   if (report.specs.total === 0) {
-    lines.push("## Specs: none registered");
+    lines.push("## Registered documents: none registered");
   } else {
-    lines.push(`## Specs (${report.specs.total}; ${report.specs.changed} changed, ${report.specs.missing} missing)`);
+    lines.push(`## Registered documents (${report.specs.total}; ${report.specs.changed} changed, ${report.specs.missing} missing)`);
     for (const spec of report.specs.entries) {
       const title = spec.title.length > 0 ? ` - ${spec.title}` : "";
       lines.push(`- [${spec.status}] ${spec.path}${title}`);

@@ -425,66 +425,69 @@ describe("pman spec", () => {
     return dir;
   }
 
-  test("spec add registers with heading title, ls reports ok, check passes", async () => {
+  test("spec add registers a document with its heading title; spec ls --documents reports ok", async () => {
     const dir = await makeSpecRepo("specok");
     const added = await pman(["spec", "add", "docs/spec.md"], dir);
     expect(added.exitCode).toBe(0);
     expect(added.stdout).toContain("Registered spec #1: docs/spec.md");
 
-    const list = await pman(["spec", "ls"], dir);
+    const list = await pman(["spec", "ls", "--documents"], dir);
     expect(list.exitCode).toBe(0);
     expect(list.stdout).toContain("[ok]");
     expect(list.stdout).toContain("Auth Spec");
 
+    // a registered document is not a spec: the gate reads docs/specs/, not the registry
     const check = await pman(["spec", "check"], dir);
     expect(check.exitCode).toBe(0);
-    expect(check.stdout).toContain("Summary: 1 ok, 0 changed, 0 missing");
+    expect(check.stdout).not.toContain("Summary:");
   });
 
-  test("spec check --ci exits 2 on content drift and --json reports it", async () => {
+  test("a changed registered document no longer gates: --documents flags it, the gate ignores it", async () => {
     const dir = await makeSpecRepo("drift");
     await pman(["spec", "add", "docs/spec.md"], dir);
     await writeFile(join(dir, "docs", "spec.md"), "# Auth Spec\n\nRotated daily now.\n", "utf8");
 
-    const report = await pman(["spec", "check"], dir);
-    expect(report.exitCode).toBe(0);
-    expect(report.stdout).toContain("[changed]");
+    const list = await pman(["spec", "ls", "--documents"], dir);
+    expect(list.exitCode).toBe(0);
+    expect(list.stdout).toContain("[changed]");
 
-    const gate = await pman(["spec", "check", "--ci"], dir);
-    expect(gate.exitCode).toBe(2);
-    expect(gate.stdout).toContain("[changed]");
-
-    const json = JSON.parse((await pman(["spec", "check", "--ci", "--json"], dir)).stdout) as {
+    const json = JSON.parse((await pman(["spec", "ls", "--documents", "--json"], dir)).stdout) as {
       schemaVersion: number;
       command: string;
-      results: { status: string }[];
-      summary: { ok: number; changed: number };
+      specs: { status: string }[];
+      summary: { count: number; changed: number; missing: number };
     };
     expect(json.schemaVersion).toBe(1);
-    expect(json.command).toBe("spec-check");
-    expect(json.results[0]!.status).toBe("changed");
-    expect(json.summary).toEqual({ total: 1, ok: 0, changed: 1, missing: 0 });
+    expect(json.command).toBe("spec-ls");
+    expect(json.specs[0]!.status).toBe("changed");
+    expect(json.summary).toEqual({ count: 1, changed: 1, missing: 0 });
+
+    const gate = await pman(["spec", "check", "--json"], dir);
+    expect(gate.exitCode).toBe(0);
+    expect(gate.stdout).not.toContain("changed");
   });
 
-  test("spec update re-baselines after an intentional edit", async () => {
+  test("spec update re-baselines a registered document after an intentional edit", async () => {
     const dir = await makeSpecRepo("rebase");
     await pman(["spec", "add", "docs/spec.md"], dir);
     await writeFile(join(dir, "docs", "spec.md"), "# Auth Spec v2\n", "utf8");
     const updated = await pman(["spec", "update", "1"], dir);
     expect(updated.exitCode).toBe(0);
     expect(updated.stdout).toContain("Re-baselined spec #1");
-    const gate = await pman(["spec", "check", "--ci"], dir);
-    expect(gate.exitCode).toBe(0);
-    expect(gate.stdout).toContain("Summary: 1 ok, 0 changed, 0 missing");
+    const list = await pman(["spec", "ls", "--documents"], dir);
+    expect(list.stdout).toMatch(/#1\s+\[ok\]\s+docs\/spec\.md/);
+    expect(list.stdout).toContain("Total: 1 spec(s)");
   });
 
-  test("spec ls flags missing files and reports missing under --ci", async () => {
+  test("spec ls --documents flags a missing file; the gate is not about registered documents", async () => {
     const dir = await makeSpecRepo("vanished");
     await pman(["spec", "add", "docs/spec.md"], dir);
     await rm(join(dir, "docs", "spec.md"));
+    const list = await pman(["spec", "ls", "--documents"], dir);
+    expect(list.stdout).toContain("[missing]");
     const check = await pman(["spec", "check", "--ci"], dir);
     expect(check.exitCode).toBe(2);
-    expect(check.stdout).toContain("[missing]");
+    expect(check.stdout).not.toContain("[missing]");
   });
 
   test("spec add outside a registered repo exits 2; unknown project scope exits 2", async () => {
@@ -511,7 +514,7 @@ describe("pman spec", () => {
     const report = JSON.parse(removed.stdout) as { schemaVersion: number; command: string; removed: { id: number; path: string } };
     expect(report.command).toBe("spec-rm");
     expect(report.removed.path).toBe("docs/spec.md");
-    const list = await pman(["spec", "ls"], dir);
+    const list = await pman(["spec", "ls", "--documents"], dir);
     expect(list.stdout).toContain("No specs registered");
   });
 });
@@ -1095,7 +1098,7 @@ describe("pman 0.1.1 QA regressions", () => {
     expect(project.repos).toHaveLength(2);
   });
 
-  test("spec ls/check --all aggregates every project (P1)", async () => {
+  test("spec ls --documents --all aggregates every project; the gate takes --project, not --all (P1)", async () => {
     const a = await makeRepo("specalla");
     await mkdir(join(a, "docs"), { recursive: true });
     await writeFile(join(a, "docs", "a.md"), "# Spec A\n", "utf8");
@@ -1107,16 +1110,22 @@ describe("pman 0.1.1 QA regressions", () => {
     await pman(["init", "--project", "specalla", "--yes"], b);
     await pman(["spec", "add", "docs/b.md"], b);
 
-    const all = JSON.parse((await pman(["spec", "ls", "--all", "--json"], b)).stdout) as {
+    const all = JSON.parse((await pman(["spec", "ls", "--documents", "--all", "--json"], b)).stdout) as {
       summary: { count: number };
     };
     expect(all.summary.count).toBe(2);
-    const check = JSON.parse((await pman(["spec", "check", "--all", "--ci", "--json"], b)).stdout) as {
-      results: { status: string }[];
-      summary: { total: number };
+
+    // --all is for registered documents; the gate scopes to one worktree or one project
+    const rejected = await pman(["spec", "check", "--all", "--ci"], b);
+    expect(rejected.exitCode).toBe(2);
+    expect(rejected.stderr).toContain("--all applies to registered documents only");
+    const project = JSON.parse((await pman(["spec", "check", "--project", "specalla", "--json"], b)).stdout) as {
+      command: string;
+      scope: { project: string; repos: string[] };
     };
-    expect(check.summary.total).toBe(2);
-    expect(check.results.every((entry) => entry.status === "ok")).toBe(true);
+    expect(project.command).toBe("spec-check");
+    expect(project.scope.project).toBe("specalla");
+    expect([...project.scope.repos].sort()).toEqual(["specalla", "specallb"]);
   });
 
   test("--all + --project conflict, invalid --since, version/help aliases", async () => {
@@ -1233,7 +1242,7 @@ describe("pman 0.2.1 regressions: project deletion is total", () => {
     expect(recall.stdout).toContain("0 note(s)");
     const todos = await pman(["todo", "ls", "--all"], dir);
     expect(todos.stdout).not.toContain("task in fullwipe");
-    const specs = JSON.parse((await pman(["spec", "ls", "--all", "--json"], dir)).stdout) as {
+    const specs = JSON.parse((await pman(["spec", "ls", "--documents", "--all", "--json"], dir)).stdout) as {
       summary: { count: number };
     };
     expect(specs.summary.count).toBe(0);
@@ -1259,5 +1268,452 @@ describe("pman 0.2.1 regressions: project deletion is total", () => {
     expect(names).toContain("keepsrc");
     const recall = await pman(["recall", "stays", "--project", "keepsrc"], dir);
     expect(recall.stdout).toContain("stays with the project");
+  });
+});
+
+describe("pman v0.11: specs in the repo", () => {
+  const PASSING = `# tokens
+
+### R-001 Tokens are rotated
+- Source: compliance (SOC2 CC6.1)
+- Priority: P0
+- Status: verified
+- Owner: wilson
+- Test: test/auth.test.ts
+
+- Acceptance:
+  - A token older than 7 days is rejected
+`;
+
+  // the example documented in docs/specs/v0.11-spec-gate.md
+  const EXAMPLE = `# wasm-lab
+
+### R-006 Performance budget
+- Source: nfr (p95 latency under 200 ms)
+- Priority: P1
+- Status: accepted
+
+- Acceptance:
+  - The benchmark suite reports p95 under 200 ms on the reference machine
+
+### R-007 Streamable HTTP transport
+- Source: user
+- Priority: P0
+- Status: verified
+- Owner: wilson
+- Test: test/transport.test.ts
+
+- Acceptance:
+  - A POST to /mcp with an initialize request returns a JSON-RPC response
+  - An unknown method returns a JSON-RPC error
+
+### R-008 Module signing
+- Source: compliance (internal release policy)
+- Priority: P0
+- Status: implemented
+- Owner: wilson
+- Test: test/signing.test.ts
+
+Wasm modules are signed before they are published.
+
+- Acceptance:
+  - An unsigned module is rejected at load time
+  - A module signed with a revoked key is rejected
+
+### R-010 Release pipeline
+- Source: user
+- Priority: P0
+- Status: accepted
+
+- Acceptance:
+  - Merging a release PR publishes the package with provenance
+  - A failed publish leaves the previous version downloadable
+`;
+
+  interface ListedRequirement {
+    id: string;
+    priority: string;
+    status: string;
+    owner: string | null;
+    source: string;
+    acceptance: string[];
+    evidence: { key: string; path: string; exists: boolean | null }[];
+  }
+
+  interface GateJson {
+    command: string;
+    verdict: "pass" | "fail";
+    scope: { project: string | null; repos: string[] };
+    findings: { level: string; kind: string; repo: string; requirement: string | null; detail: string }[];
+    summary: { repos: number; requirements: number; p0: number; verified: number; blockers: number; warnings: number };
+  }
+
+  /** A git repo with an origin remote, a CI config and one evidence test file. */
+  async function makeGateRepo(name: string): Promise<string> {
+    const dir = await makeRepo(name);
+    await execa("git", ["-C", dir, "remote", "add", "origin", `https://github.com/example/${name}.git`]);
+    await mkdir(join(dir, "test"), { recursive: true });
+    await mkdir(join(dir, ".github", "workflows"), { recursive: true });
+    await writeFile(join(dir, "test", "auth.test.ts"), "test('rotates', () => {});\n", "utf8");
+    await writeFile(join(dir, ".github", "workflows", "ci.yml"), "on: push\n", "utf8");
+    return dir;
+  }
+
+  async function writeSpec(dir: string, text: string, file = "main.md"): Promise<void> {
+    await mkdir(join(dir, "docs", "specs"), { recursive: true });
+    await writeFile(join(dir, "docs", "specs", file), text, "utf8");
+  }
+
+  async function commitAll(dir: string): Promise<void> {
+    await execa("git", ["-C", dir, "add", "-A"]);
+    await execa("git", ["-C", dir, "-c", "user.name=T", "-c", "user.email=t@t.dev", "commit", "-m", "specs"], {
+      env: { ...process.env, ...FIXED_DATE_ENV },
+    });
+  }
+
+  test("the documented example parses into four requirements; BOM and CRLF parse the same", async () => {
+    const dir = await makeGateRepo("example");
+    await writeSpec(dir, EXAMPLE);
+    const first = await pman(["spec", "ls", "--json"], dir);
+    expect(first.exitCode).toBe(0);
+    const report = JSON.parse(first.stdout) as {
+      command: string;
+      requirements: ListedRequirement[];
+      errors: unknown[];
+      summary: { count: number; p0: number };
+    };
+    expect(report.command).toBe("spec-requirements");
+    // P0 first, then by ID
+    expect(report.requirements.map((requirement) => requirement.id)).toEqual(["R-007", "R-008", "R-010", "R-006"]);
+    expect(report.requirements[0]).toMatchObject({
+      priority: "P0",
+      status: "verified",
+      owner: "wilson",
+      source: "user",
+      acceptance: [
+        "A POST to /mcp with an initialize request returns a JSON-RPC response",
+        "An unknown method returns a JSON-RPC error",
+      ],
+    });
+    expect(report.requirements[0]!.evidence).toEqual([{ key: "test", path: "test/transport.test.ts", exists: false }]);
+    expect(report.requirements[3]).toMatchObject({
+      id: "R-006",
+      priority: "P1",
+      status: "accepted",
+      owner: null,
+      source: "nfr (p95 latency under 200 ms)",
+    });
+    expect(report.errors).toEqual([]);
+    expect(report.summary).toEqual({ count: 4, p0: 3 });
+
+    await writeSpec(dir, `\uFEFF${EXAMPLE.replace(/\n/g, "\r\n")}`);
+    const second = await pman(["spec", "ls", "--json"], dir);
+    expect(second.stdout).toBe(first.stdout);
+  });
+
+  test("an ID-like heading without fields is prose; a fenced block is skipped; an unknown key is prose", async () => {
+    const dir = await makeGateRepo("prose");
+    await writeSpec(
+      dir,
+      [
+        "# Decisions",
+        "",
+        "## ADR-001 Use SQLite",
+        "",
+        "Chosen for zero-config setup.",
+        "",
+        "- Why: no server to run",
+        "",
+        "### R-001 Real requirement",
+        "- Source: user",
+        "- Priority: P2",
+        "- Status: accepted",
+        "- Note: an unknown key is prose, not an error",
+        "",
+        "- Acceptance:",
+        "  - It works",
+        "",
+        "```markdown",
+        "### R-999 Only an example",
+        "- Source: user",
+        "```",
+        "",
+      ].join("\n"),
+    );
+    const report = JSON.parse((await pman(["spec", "ls", "--json"], dir)).stdout) as {
+      requirements: ListedRequirement[];
+      errors: unknown[];
+    };
+    expect(report.requirements.map((requirement) => requirement.id)).toEqual(["R-001"]);
+    expect(report.errors).toEqual([]);
+  });
+
+  test("contract errors carry path:line and the accepted values; --ci fails, report mode exits 0", async () => {
+    const dir = await makeGateRepo("contract");
+    await writeSpec(
+      dir,
+      [
+        "# broken",
+        "",
+        "### R-001 Missing fields",
+        "- Source: wish",
+        "- Prioriy: P0",
+        "- Acceptance: see the wiki",
+        "",
+        "### R-002 Repeats",
+        "- Source: user",
+        "- Priority: P9",
+        "- Status: accepted",
+        "- Status: verified",
+        "- Test: ../outside/x.test.ts",
+        "",
+        "### R-002 Duplicate",
+        "- Source: user",
+        "- Priority: P1",
+        "- Status: accepted",
+        "- Owner: wilson",
+        "- Acceptance:",
+        "  - x",
+        "",
+      ].join("\n"),
+    );
+    const report = await pman(["spec", "check"], dir);
+    expect(report.exitCode).toBe(0);
+    expect(report.stderr).toBe("");
+    expect(report.stdout).toContain("docs/specs/main.md:3: R-001: missing required field Priority, Status");
+    expect(report.stdout).toContain('(unrecognized key-like bullet line 5: "- Prioriy: P0")');
+    expect(report.stdout).toContain('docs/specs/main.md:4: R-001: bad Source "wish" (expected one of: user, incident, compliance, nfr)');
+    expect(report.stdout).toContain('docs/specs/main.md:6: R-001: Acceptance takes nested list items, not "see the wiki"');
+    expect(report.stdout).toContain('docs/specs/main.md:10: R-002: bad Priority "P9" (expected one of: P0, P1, P2)');
+    expect(report.stdout).toContain("docs/specs/main.md:12: R-002: Status appears more than once");
+    expect(report.stdout).toContain("docs/specs/main.md:13: R-002: evidence path outside the repo: ../outside/x.test.ts");
+    expect(report.stdout).toContain("docs/specs/main.md:15: R-002: duplicate ID (first defined at docs/specs/main.md:8)");
+
+    const gate = await pman(["spec", "check", "--ci", "--json"], dir);
+    expect(gate.exitCode).toBe(2);
+    const json = JSON.parse(gate.stdout) as GateJson;
+    expect(json.verdict).toBe("fail");
+    const contract = json.findings.filter((finding) => finding.kind === "contract");
+    expect(contract.length).toBeGreaterThanOrEqual(8);
+    expect(contract.every((finding) => finding.level === "block" && finding.requirement === null)).toBe(true);
+    expect(contract.every((finding) => /^docs\/specs\/main\.md:\d+: R-00\d: /.test(finding.detail))).toBe(true);
+  });
+
+  test("--ci passes only when every P0 is verified with evidence that exists", async () => {
+    const dir = await makeGateRepo("gate");
+    await writeSpec(dir, PASSING);
+    await commitAll(dir);
+    const pass = await pman(["spec", "check", "--ci"], dir);
+    expect(pass.exitCode).toBe(0);
+    expect(pass.stdout.trimEnd()).toBe("gate  spec check  (1 repo: gate; 1 requirement, 1 P0)\nON TRACK: 0 blocker(s), 0 warning(s)");
+
+    await writeSpec(dir, PASSING.replace("Status: verified", "Status: implemented"));
+    const open = await pman(["spec", "check", "--ci"], dir);
+    expect(open.exitCode).toBe(2);
+    expect(open.stdout).toMatch(/BLOCK\s+p0-open\s+R-001 Tokens are rotated\s+P0 implemented/);
+
+    await writeSpec(dir, PASSING.replace("Test: test/auth.test.ts", "Manual: checked by hand"));
+    const manual = await pman(["spec", "check", "--ci"], dir);
+    expect(manual.exitCode).toBe(2);
+    expect(manual.stdout).toContain("P0 verified, Manual evidence only");
+
+    await writeSpec(dir, PASSING.replace("test/auth.test.ts", "test/gone.test.ts"));
+    const gone = await pman(["spec", "check", "--ci"], dir);
+    expect(gone.exitCode).toBe(2);
+    expect(gone.stdout).toContain("P0 verified, test/gone.test.ts not found");
+
+    // report mode prints the same findings and exits 0
+    const report = await pman(["spec", "check"], dir);
+    expect(report.exitCode).toBe(0);
+    expect(report.stdout).toBe(gone.stdout);
+  });
+
+  test("an empty set and a missing origin fail closed under --ci", async () => {
+    const dir = await makeGateRepo("emptyset");
+    const empty = await pman(["spec", "check", "--ci"], dir);
+    expect(empty.exitCode).toBe(2);
+    expect(empty.stdout).toMatch(/BLOCK\s+empty\s+emptyset\s+no requirement in scope/);
+
+    await writeSpec(dir, "# Only prose\n\nNo requirements here.\n");
+    const prose = await pman(["spec", "check", "--ci"], dir);
+    expect(prose.exitCode).toBe(2);
+    expect(prose.stdout).toContain("no requirement in scope");
+
+    await writeSpec(dir, PASSING);
+    await execa("git", ["-C", dir, "remote", "remove", "origin"]);
+    const noRemote = await pman(["spec", "check", "--ci"], dir);
+    expect(noRemote.exitCode).toBe(2);
+    expect(noRemote.stdout).toMatch(/BLOCK\s+no-remote\s+emptyset\s+no origin remote/);
+  });
+
+  test("the verdict does not depend on the registry", async () => {
+    const dir = await makeGateRepo("registry-free");
+    await writeSpec(dir, PASSING);
+    const unregistered = await pman(["spec", "check", "--json", "--ci"], dir);
+    expect(unregistered.exitCode).toBe(0);
+    // the gate never opened the registry: nothing was created
+    await expect(access(join(home, "pman.db"))).rejects.toThrow();
+
+    await pman(["init", "--yes"], dir);
+    await pman(["note", "add", "Some decision"], dir);
+    await pman(["todo", "add", "R-001 check rotation"], dir);
+    const registered = await pman(["spec", "check", "--json", "--ci"], dir);
+    expect(registered.exitCode).toBe(0);
+    expect(registered.stdout).toBe(unregistered.stdout);
+  });
+
+  test("not a git repository, --all, and misplaced --documents are usage errors", async () => {
+    const plain = join(work, "plain");
+    await mkdir(plain);
+    const outside = await pman(["spec", "check"], plain);
+    expect(outside.exitCode).toBe(2);
+    expect(outside.stderr).toContain("Not a git repository");
+    expect(outside.stdout).toBe("");
+
+    const dir = await makeGateRepo("flags");
+    const all = await pman(["spec", "check", "--all"], dir);
+    expect(all.exitCode).toBe(2);
+    expect(all.stderr).toContain("--all applies to registered documents only");
+    const misplaced = await pman(["spec", "check", "--documents"], dir);
+    expect(misplaced.exitCode).toBe(2);
+    expect(misplaced.stderr).toContain("--documents applies to");
+    const unknown = await pman(["spec", "rename"], dir);
+    expect(unknown.exitCode).toBe(2);
+    expect(unknown.stderr).toContain("expected: add, ls, show, check, update, rm");
+  });
+
+  test("spec show prints body, evidence and the open tasks that mention the ID", async () => {
+    const dir = await makeGateRepo("showme");
+    await writeSpec(dir, PASSING);
+    await pman(["init", "--yes"], dir);
+    await pman(["todo", "add", "R-001 double-check rotation"], dir);
+    await pman(["todo", "add", "Unrelated task"], dir);
+
+    const shown = await pman(["spec", "show", "R-001"], dir);
+    expect(shown.exitCode).toBe(0);
+    expect(shown.stdout).toContain("R-001 Tokens are rotated  (docs/specs/main.md:3)");
+    expect(shown.stdout).toContain("Priority: P0  Status: verified  Owner: wilson  Source: compliance (SOC2 CC6.1)");
+    expect(shown.stdout).toContain("- Acceptance:\n  - A token older than 7 days is rejected");
+    expect(shown.stdout).toContain("test: test/auth.test.ts  (found)");
+    expect(shown.stdout).toContain('Tasks mentioning R-001: #1 "R-001 double-check rotation" [todo]');
+
+    const json = JSON.parse((await pman(["spec", "show", "R-001", "--json"], dir)).stdout) as {
+      command: string;
+      tasks: { id: number; title: string }[];
+    };
+    expect(json.command).toBe("spec-show");
+    expect(json.tasks.map((task) => task.id)).toEqual([1]);
+
+    const missing = await pman(["spec", "show", "R-999"], dir);
+    expect(missing.exitCode).toBe(2);
+    expect(missing.stderr).toContain("No requirement R-999");
+  });
+
+  test("spec ls [query] matches ID, title and source", async () => {
+    const dir = await makeGateRepo("query");
+    await writeSpec(dir, EXAMPLE);
+    const bySource = await pman(["spec", "ls", "compliance"], dir);
+    expect(bySource.stdout).toMatch(/R-008\s+P0\s+implemented\s+Module signing/);
+    expect(bySource.stdout).not.toContain("Streamable");
+    const byTitle = await pman(["spec", "ls", "performance"], dir);
+    expect(byTitle.stdout).toContain("R-006");
+    expect(byTitle.stdout).not.toContain("R-007");
+    const none = await pman(["spec", "ls", "nothing-matches"], dir);
+    expect(none.exitCode).toBe(0);
+    expect(none.stdout).toContain("No requirements for query.");
+  });
+
+  test("brief prints the Spec check section: blockers first, next fixes, no-task hints", async () => {
+    const dir = await makeGateRepo("briefgate");
+    await writeSpec(
+      dir,
+      PASSING.replace("Status: verified", "Status: implemented") +
+        "\n### R-002 Sessions expire\n- Source: user\n- Priority: P0\n- Status: accepted\n\n- Acceptance:\n  - Sessions end after 30 minutes\n",
+    );
+    await pman(["init", "--yes"], dir);
+    await pman(["todo", "add", "R-001 verify rotation"], dir);
+
+    const text = await pman(["brief"], dir);
+    expect(text.exitCode).toBe(0);
+    expect(text.stdout).toContain("## Spec check (2 blockers, 1 warning; 2 requirements, 2 P0)");
+    // R-001 has an open task that mentions it; R-002 has neither owner nor task
+    expect(text.stdout).toMatch(/BLOCK\s+p0-open\s+R-001 Tokens are rotated\s+P0 implemented\r?\n/);
+    expect(text.stdout).toMatch(/BLOCK\s+p0-open\s+R-002 Sessions expire\s+P0 accepted, no owner, no task/);
+    expect(text.stdout).toContain("next:  verify R-001\n  next:  start R-002\n  next:  commit 3 file(s)");
+    expect(text.stdout).toContain("## Registered documents: none registered");
+    expect(text.stdout).not.toContain("## Specs");
+
+    const json = JSON.parse((await pman(["brief", "--json"], dir)).stdout) as {
+      specs: { total: number };
+      specCheck: {
+        blockers: { kind: string; requirement: string; detail: string }[];
+        next: string[];
+        titles: Record<string, string>;
+        summary: { requirements: number; p0: number; verified: number };
+      };
+    };
+    expect(json.specs.total).toBe(0);
+    expect(json.specCheck.blockers.map((finding) => finding.requirement)).toEqual(["R-001", "R-002"]);
+    expect(json.specCheck.blockers[1]!.detail).toBe("P0 accepted, no owner, no task");
+    expect(json.specCheck.next).toEqual(["verify R-001", "start R-002", "commit 3 file(s)"]);
+    expect(json.specCheck.titles["R-002"]).toBe("Sessions expire");
+    expect(json.specCheck.summary).toEqual({ requirements: 2, p0: 2, verified: 0 });
+  });
+
+  test("ls --attention splits blockers from warnings and reports no-remote and spec blockers", async () => {
+    const dir = await makeGateRepo("attention");
+    await writeSpec(dir, PASSING.replace("Status: verified", "Status: implemented"));
+    await execa("git", ["-C", dir, "remote", "remove", "origin"]);
+    await pman(["init", "--yes"], dir);
+    await writeFile(join(dir, "docs", "design.md"), "# Design\n", "utf8");
+    await pman(["spec", "add", "docs/design.md"], dir);
+    await writeFile(join(dir, "docs", "design.md"), "# Design v2\n", "utf8");
+
+    const result = await pman(["ls", "--attention", "--json"], dir);
+    expect(result.exitCode).toBe(0);
+    const report = JSON.parse(result.stdout) as {
+      findings: { level: string; kind: string; detail: string }[];
+      summary: { blockers: number; warnings: number };
+    };
+    const byKind = Object.fromEntries(report.findings.map((finding) => [finding.kind, finding]));
+    expect(byKind["blockers"]).toMatchObject({ level: "block", detail: "1 blocker(s): R-001" });
+    expect(byKind["no-remote"]).toMatchObject({ level: "block" });
+    expect(byKind["drift"]).toMatchObject({ level: "warn" });
+    expect(byKind["dirty"]).toMatchObject({ level: "warn" });
+    // the fixture's only commit is dated 2026-01-15, so the repo is stale as well
+    expect(byKind["stale"]).toMatchObject({ level: "warn" });
+    expect(report.summary).toMatchObject({ blockers: 2, warnings: 3 });
+
+    const text = await pman(["ls", "--attention"], dir);
+    expect(text.stdout).toContain("Blockers (2):");
+    expect(text.stdout).toContain("Warnings (3):");
+    // blockers print before warnings
+    expect(text.stdout.indexOf("[blockers]")).toBeLessThan(text.stdout.indexOf("[drift]"));
+  });
+
+  test("--project scopes the gate to every registered repo of the project", async () => {
+    const first = await makeGateRepo("proj-a");
+    await writeSpec(first, PASSING);
+    await pman(["init", "--yes"], first);
+    const second = await makeGateRepo("proj-b");
+    await writeSpec(second, PASSING.replace("R-001", "SEC-001"));
+    await pman(["init", "--project", "proj-a", "--yes"], second);
+
+    const report = JSON.parse((await pman(["spec", "check", "--project", "proj-a", "--json"], first)).stdout) as GateJson;
+    expect(report.scope.project).toBe("proj-a");
+    expect([...report.scope.repos].sort()).toEqual(["proj-a", "proj-b"]);
+    expect(report.summary.repos).toBe(2);
+    expect(report.summary.requirements).toBe(2);
+    expect(report.verdict).toBe("pass");
+
+    // a cross-repo duplicate ID is a contract error
+    await writeSpec(second, PASSING.replace("SEC-001", "R-001"));
+    const duplicate = JSON.parse((await pman(["spec", "check", "--project", "proj-a", "--json"], first)).stdout) as GateJson;
+    expect(duplicate.findings.some((finding) => finding.kind === "contract" && finding.detail.includes("duplicate ID"))).toBe(true);
+
+    await rm(second, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    const gone = JSON.parse((await pman(["spec", "check", "--project", "proj-a", "--json"], first)).stdout) as GateJson;
+    expect(gone.findings.filter((finding) => finding.kind === "repo-missing")).toHaveLength(1);
+    expect(gone.verdict).toBe("fail");
   });
 });

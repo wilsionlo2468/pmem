@@ -86,7 +86,7 @@ export async function runSetup(opts: SetupOptions): Promise<SetupResult> {
   const skills: SetupFileResult[] = [];
   if (!opts.skipSkill) {
     for (const target of targets) {
-      const result = runSkillInstall({ target, root: opts.root });
+      const result = await runSkillInstall({ target, root: opts.root });
       skills.push({ target: result.target, path: result.path, updated: result.updated });
     }
   }

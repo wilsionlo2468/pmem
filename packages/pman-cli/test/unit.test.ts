@@ -7,6 +7,7 @@ import { openDb, normalizePathKey, getProjectByName, upsertRepo, getRepoByPath, 
 import type { DatabaseSync } from "node:sqlite";
 import { templateFor, isValidDate, DEFAULT_TEMPLATE } from "../src/template.js";
 import type { GitInfo } from "../src/git.js";
+import { compareIds, parseSpecs } from "../src/specfiles.js";
 
 let tmp: string;
 const openDbs: DatabaseSync[] = [];
@@ -232,5 +233,77 @@ describe("getProjectByName", () => {
   test("returns undefined for unknown names", () => {
     const db = openTempDb();
     expect(getProjectByName(db, "nope")).toBeUndefined();
+  });
+});
+
+describe("specfiles", () => {
+  test("IDs order by prefix, then numerically", () => {
+    const ids = ["R-10", "API-2", "R-2", "R-001", "SEC-003", "API-10"];
+    expect([...ids].sort(compareIds)).toEqual(["API-2", "API-10", "R-001", "R-2", "R-10", "SEC-003"]);
+  });
+
+  test("fields, evidence keys and nested acceptance parse; any heading ends a requirement", () => {
+    const parsed = parseSpecs([
+      {
+        file: "docs/specs/a.md",
+        text: [
+          "# A",
+          "",
+          "### R-001 First",
+          "- Source: user (README roadmap)",
+          "- Priority: P0",
+          "- Status: verified",
+          "- Test: test/a.test.ts",
+          "- CI: .github/workflows/ci.yml#test",
+          "- Manual: checked on staging",
+          "",
+          "- Acceptance:",
+          "  - one",
+          "  - two",
+          "",
+          "#### Notes",
+          "- Status: dropped",
+          "",
+        ].join("\n"),
+      },
+    ]);
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.requirements).toHaveLength(1);
+    expect(parsed.requirements[0]).toMatchObject({
+      id: "R-001",
+      title: "First",
+      line: 3,
+      source: "user (README roadmap)",
+      sourceKind: "user",
+      priority: "P0",
+      status: "verified",
+      acceptance: ["one", "two"],
+    });
+    expect(parsed.requirements[0]!.evidence.map((entry) => [entry.key, entry.path])).toEqual([
+      ["test", "test/a.test.ts"],
+      ["ci", ".github/workflows/ci.yml#test"],
+      ["manual", "checked on staging"],
+    ]);
+    // the sub-heading ends the requirement: its field is not part of it
+    expect(parsed.requirements[0]!.body).not.toContain("dropped");
+  });
+
+  test("a duplicate ID across files and evidence outside the repo are contract errors", () => {
+    const parsed = parseSpecs([
+      {
+        file: "docs/specs/a.md",
+        text: "### R-001 A\n- Source: user\n- Priority: P1\n- Status: accepted\n- Acceptance:\n  - x\n",
+      },
+      {
+        repo: "other",
+        file: "docs/specs/b.md",
+        text: "### R-001 B\n- Source: user\n- Priority: P1\n- Status: accepted\n- Test: /etc/passwd\n- Acceptance:\n  - x\n",
+      },
+    ]);
+    expect(parsed.requirements.map((requirement) => requirement.file)).toEqual(["docs/specs/a.md"]);
+    expect(parsed.errors.map((error) => error.message)).toEqual([
+      "R-001: evidence path outside the repo: /etc/passwd",
+      "R-001: duplicate ID (first defined at docs/specs/a.md:1)",
+    ]);
   });
 });

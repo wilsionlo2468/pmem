@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createRequire } from "node:module";
 import type { DatabaseSync } from "node:sqlite";
-import { openDb, DbVersionError, SqliteBusyError, isSqliteBusy } from "./db.js";
+import { openDb, DbVersionError, SqliteBusyError, isSqliteBusy, listTasksByProject } from "./db.js";
 import { resolveContext, NOT_REGISTERED_HINT } from "./context.js";
 import { runInit, InitError, type InitOptions } from "./init.js";
 import { writeUnregisteredHint } from "./ls.js";
@@ -23,6 +23,10 @@ import {
   formatSpecCheckText,
   type SpecWithRepo,
 } from "./specs.js";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { formatSpecGateText, runSpecGate, toGateReport, SpecGateError, type GateEvaluation } from "./specgate.js";
+import { compareRequirements, formatContractError, SPEC_DIR, type Requirement } from "./specfiles.js";
 import { runBrief, BriefError, formatBriefText } from "./brief.js";
 import { runSkillInstall, SkillError, SKILL_TARGETS, MARKED_TARGETS, type SkillTarget } from "./skill.js";
 import {
@@ -65,6 +69,7 @@ interface Options {
   print: boolean;
   board: boolean;
   attention: boolean;
+  documents: boolean;
   priority?: string;
   assignee?: string;
   all: boolean;
@@ -83,17 +88,18 @@ Usage:
   pman help            Full manual: every command and option
 
 The workflow: set up once with "setup", open every session with "brief",
-write back with "note / todo / spec update", and let "spec check --ci"
-guard against drift.
+write back with "note / todo", and let "spec check --ci" gate what blocks.
 
 Commands:
   setup                Register this repo + install agent docs + export rules
-  brief                THE session opener: repos, specs drift, open work, notes
+  brief                THE session opener: repos, spec gate, open work, notes
   n <text>             Quick capture anywhere (lands in inbox outside a repo)
   note add/rm          Record / delete project memory (decision, fact)
   recall [query]       Full-text recall of notes (FTS)
   todo add/ls/mv/done/rm   Tasks; todo ls --board renders the kanban
-  spec add/ls/check/update/rm   Specs; check --ci is the drift gate (exit 2)
+  spec ls/show/check   Specs in the repo: requirements, and the gate (--ci
+                       exits 2 on any blocker)
+  spec add/update/rm   Legacy: registered documents pman watches for changes
   rule add/ls/rm       Project rules; rules export renders agent files
   skill install        Agent skill docs (claude/agents/copilot/generic)
   ls [--attention]     Every project's running status; --attention = today's list
@@ -103,14 +109,15 @@ Commands:
 
 Global options:
   --project <name>     Scope to a project (init/setup: attach to it)
-  --all                Cross-project scope (recall, spec, todo)
+  --all                Cross-project scope (recall, todo, spec ls --documents)
   --root <dir>         Operate on <dir> instead of the current directory
   --yes, -y            Never prompt; required for rm outside a terminal
   --json               Machine-readable stdout (schemaVersion included)
   -h, --help           This summary
   -v, --version        Show version
 
-Exit codes: 0 ok | 1 not registered | 2 usage or spec-drift error | 3 internal
+Exit codes: 0 ok | 1 not registered | 2 usage error, not a git repository, or
+spec-check blocker under --ci | 3 internal
 stdout carries results only; prompts and hints go to stderr.
 `;
 
@@ -126,8 +133,8 @@ status summary; unregistered repos are offered registration (interactive
 sessions only).
 
 The workflow in one line: set up once with "setup", open every session with
-"brief", write back with "note / todo / spec update", and let "spec check --ci"
-guard against drift.
+"brief", write back with "note / todo", and let "spec check --ci" gate what
+blocks.
 
 Commands:
   ls [query] [--attention]
@@ -155,10 +162,11 @@ Set up once:
 
 Session opener:
   brief [--project P] [--limit N]
-         THE status surface: project metadata, repos, specs with drift
-         status, open work (tasks + rules), recent notes
-         (decisions first), and the agent write-back contract. Deterministic
-         output; --json carries schemaVersion 1.
+         THE status surface: project metadata, repos, the spec gate
+         (blockers, warnings, next fixes), registered documents, open work
+         (tasks + rules), recent notes (decisions first), and the agent
+         write-back contract. Deterministic output; --json carries
+         schemaVersion 1.
   recall [query]
          Full-text recall of notes (text + tags). Without a query: the most
          recent notes. Scope: current project, or --project <name>, or --all
@@ -190,21 +198,40 @@ Write back (during a session):
          Move a task to another column.
   todo done <id> / todo rm <id>
          Complete a task / delete it (confirmation / --yes).
-  spec add <path> [...] [--title T]
-         Register (or re-baseline) spec documents. The file must live inside
-         a registered repo; content is hashed (sha256) as the baseline.
+  spec add <path> [...] [--title T]        (legacy: registered documents)
+         Register (or re-baseline) a document so brief can report later
+         changes. The file must live inside a registered repo; content is
+         hashed (sha256) as the baseline. Never register a spec file.
   spec update <id>
-         Re-baseline one spec after an intentional (human-reviewed) edit.
+         Re-baseline one registered document after an intentional
+         (human-reviewed) edit.
   spec rm <id>
-         Remove a spec registration (confirmation / --yes like rm).
+         Remove a document registration (confirmation / --yes like rm).
+
+Spec files:
+  docs/specs/*.md hold requirements. A requirement is a heading that starts
+  with an ID ("### R-007 Streamable HTTP transport") whose body holds
+  list-item fields: Source (user | incident | compliance | nfr [+ detail]),
+  Priority (P0 | P1 | P2), Status (accepted | implemented | verified |
+  dropped), Acceptance (nested list), plus optional Owner, Test / CI /
+  Report (repo paths that must exist) and Manual. A P0 counts as verified
+  only with Test, CI or Report evidence. Any heading ends a requirement.
 
 Guardrails:
-  spec check [--ci]
-         Verify every spec in scope against its registered content hash.
-         With --ci: deterministic output and exit code 2 when any spec
-         changed or is missing (CI gate).
-  spec ls [query]
-         List registered specs with staleness status (ok / changed / missing).
+  spec check [path...] [--project P] [--ci]
+         THE gate. Reads spec files and git state; never the registry unless
+         --project widens the scope to every repo of a project. Without a
+         flag the scope is the worktree containing the current directory,
+         registered or not. Prints blockers, then warnings. With --ci: exit
+         code 2 on any blocker, an empty set included.
+  spec ls [query] [--project P]
+         List requirements, P0 first. The query matches ID, title, source.
+  spec show <ID>
+         Print one requirement: body, evidence paths, and the open tasks
+         whose title mentions its ID.
+  spec ls --documents [query] [--all]
+         Legacy: list registered documents with change status
+         (ok / changed / missing).
 
 Registry maintenance:
   update [options]
@@ -246,9 +273,11 @@ Options:
   --board                 todo ls: kanban projection (columns with counts)
   --attention             ls: cross-project needs-attention list instead of
                           the per-project status view
-  --ci                    spec check: deterministic output; exits 2 on drift
+  --ci                    spec check: exits 2 on any blocker (gate)
+  --documents             spec ls: list registered documents (legacy) instead
+                          of requirements
   --all                   recall: search every project, not just the context;
-                          spec: scope to every project
+                          todo / spec ls --documents: scope to every project
   --yes, -y               Non-interactive: accept template defaults, never
                           prompt; required for rm/note rm outside a terminal
   --json                  Machine-readable JSON on stdout (includes schemaVersion)
@@ -262,7 +291,7 @@ Database:
 Exit codes:
   0  success
   1  context miss - current directory is not registered
-  2  error - bad usage, not a git repository, invalid input, or spec drift
+  2  error - bad usage, not a git repository, invalid input, or a blocker
      under spec check --ci
   3  internal - unexpected failure
 
@@ -276,7 +305,7 @@ function getVersion(): string {
 }
 
 function parseArgs(argv: readonly string[]): Options {
-  const opts: Options = { all: false, positional: [], yes: false, json: false, ci: false, print: false, board: false, attention: false, help: false, version: false };
+  const opts: Options = { all: false, positional: [], yes: false, json: false, ci: false, print: false, board: false, attention: false, documents: false, help: false, version: false };
   let sawCommand = false;
   let pendingNoteAdd = false;
   for (let i = 0; i < argv.length; i++) {
@@ -359,6 +388,9 @@ function parseArgs(argv: readonly string[]): Options {
       case "--attention":
         opts.attention = true;
         break;
+      case "--documents":
+        opts.documents = true;
+        break;
       case "--status":
         opts.status = valueOf("--status");
         break;
@@ -422,6 +454,13 @@ function parseArgs(argv: readonly string[]): Options {
   if (opts.all && opts.project !== undefined) {
     throw new CliError("Use either --all or --project <name>, not both.");
   }
+  const specSub = opts.command === "spec" ? opts.positional[0] : undefined;
+  if (opts.documents && specSub !== "ls") {
+    throw new CliError("--documents applies to `pman spec ls` only (it lists registered documents).");
+  }
+  if (opts.all && readsRequirements(opts)) {
+    throw new CliError("--all applies to registered documents only; the spec gate checks one worktree or one project (--project <name>).");
+  }
   if (opts.since !== undefined && Number.isNaN(Date.parse(opts.since))) {
     throw new CliError(`Invalid --since "${opts.since}" (expected an ISO date or date-time)`);
   }
@@ -462,13 +501,14 @@ function validatePositionals(opts: Options): void {
       break;
     case "spec": {
       const sub = pos[0];
-      if (sub !== "add" && sub !== "ls" && sub !== "rm" && sub !== "check" && sub !== "update") {
-        throw new CliError(`Unknown spec subcommand: ${sub ?? "(none)"} (expected: add, ls, rm, check, update)`);
+      if (sub !== "add" && sub !== "ls" && sub !== "rm" && sub !== "check" && sub !== "update" && sub !== "show") {
+        throw new CliError(`Unknown spec subcommand: ${sub ?? "(none)"} (expected: add, ls, show, check, update, rm)`);
       }
       if (sub === "add" && pos.length < 2) throw new CliError("Missing spec path (usage: pman spec add <path> [...])");
       if (sub === "ls" && pos.length > 2) throw new CliError(`Unexpected argument: ${pos[2]}`);
       if (sub === "rm" && pos.length !== 2) throw new CliError("Missing spec id (usage: pman spec rm <id>)");
       if (sub === "update" && pos.length !== 2) throw new CliError("Missing spec id (usage: pman spec update <id>)");
+      if (sub === "show" && pos.length !== 2) throw new CliError("Missing requirement id (usage: pman spec show <ID>)");
       break;
     }
     case "brief":
@@ -720,6 +760,180 @@ async function noteFlow(db: DatabaseSync, opts: Options): Promise<ExitCode> {
     writeOut(JSON.stringify({ schemaVersion: 1, command: "note-rm", removed: toNoteJson(removed) }, null, 2));
   } else {
     writeOut(`Deleted note #${id}`);
+  }
+  return EXIT_CODES.ok;
+}
+
+/** Spec commands that read the repo, not the registry: check, show, and ls without --documents. */
+function readsRequirements(opts: Options): boolean {
+  if (opts.command !== "spec") return false;
+  const sub = opts.positional[0];
+  return sub === "check" || sub === "show" || (sub === "ls" && !opts.documents);
+}
+
+function evidenceExists(root: string | undefined, evidence: Requirement["evidence"][number]): boolean | null {
+  if (evidence.key === "manual" || root === undefined) return null;
+  const path = evidence.key === "ci" ? (evidence.path.split("#")[0] ?? "") : evidence.path;
+  return path.length > 0 && existsSync(resolve(root, path));
+}
+
+function requirementJson(requirement: Requirement, rootOf: (repo: string) => string | undefined): Record<string, unknown> {
+  const root = rootOf(requirement.repo);
+  return {
+    id: requirement.id,
+    title: requirement.title,
+    file: requirement.file,
+    line: requirement.line,
+    repo: requirement.repo,
+    source: requirement.source ?? null,
+    priority: requirement.priority ?? null,
+    status: requirement.status ?? null,
+    owner: requirement.owner ?? null,
+    acceptance: requirement.acceptance,
+    evidence: requirement.evidence.map((evidence) => ({
+      key: evidence.key,
+      path: evidence.path,
+      exists: evidenceExists(root, evidence),
+    })),
+  };
+}
+
+/** Open tasks whose title mentions a requirement ID; empty when no registry resolves. */
+function tasksMentioning(id: string, evaluation: GateEvaluation, opts: Options): { id: number; title: string; status: string }[] {
+  try {
+    const db = openDb();
+    const projectId =
+      evaluation.scope.project !== null
+        ? opts.project === undefined
+          ? undefined
+          : getProjectByName(db, opts.project)?.id
+        : resolveContext(db, opts.root).repo?.project_id;
+    if (projectId === undefined) return [];
+    const mention = new RegExp(`\\b${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
+    return listTasksByProject(db, projectId)
+      .filter((task) => task.status !== "done" && mention.test(task.title))
+      .map((task) => ({ id: task.id, title: task.title, status: task.status }));
+  } catch {
+    // no registry to consult: the requirement alone is still a complete answer
+    return [];
+  }
+}
+
+/** `spec check`, `spec ls`, `spec show`: the repo-only spec surface. The registry is opened only by `--project`. */
+async function specGateFlow(opts: Options): Promise<ExitCode> {
+  const sub = opts.positional[0];
+  const evaluation = await runSpecGate({
+    root: opts.root,
+    project: opts.project,
+    paths: sub === "check" ? opts.positional.slice(1) : undefined,
+  });
+  const roots = new Map(evaluation.scope.repos.map((repo) => [repo.name, repo.path]));
+  const rootOf = (repo: string) => roots.get(repo);
+
+  if (sub === "check") {
+    writeOut(opts.json ? JSON.stringify(toGateReport(evaluation), null, 2) : formatSpecGateText(evaluation));
+    return opts.ci && evaluation.summary.blockers > 0 ? EXIT_CODES.error : EXIT_CODES.ok;
+  }
+
+  if (sub === "ls") {
+    const query = opts.positional[1]?.toLowerCase();
+    const all = evaluation.parsed.requirements;
+    const requirements = (
+      query === undefined || query.length === 0
+        ? all
+        : all.filter(
+            (requirement) =>
+              requirement.id.toLowerCase().includes(query) ||
+              requirement.title.toLowerCase().includes(query) ||
+              (requirement.source ?? "").toLowerCase().includes(query),
+          )
+    ).sort(compareRequirements);
+    const scope = { project: evaluation.scope.project, repos: evaluation.scope.repos.map((repo) => repo.name) };
+    if (opts.json) {
+      writeOut(
+        JSON.stringify(
+          {
+            schemaVersion: 1,
+            command: "spec-requirements",
+            scope,
+            requirements: requirements.map((requirement) => requirementJson(requirement, rootOf)),
+            errors: evaluation.parsed.errors.map((error) => ({
+              repo: error.repo,
+              file: error.file,
+              line: error.line,
+              requirement: error.requirement ?? null,
+              message: error.message,
+            })),
+            summary: { count: requirements.length, p0: requirements.filter((requirement) => requirement.priority === "P0").length },
+          },
+          null,
+          2,
+        ),
+      );
+      return EXIT_CODES.ok;
+    }
+    if (requirements.length === 0) {
+      writeOut(`No requirements for ${evaluation.scope.label}.`);
+      writeOut(`Write a spec under ${SPEC_DIR}/: a heading "### R-001 <title>" plus Source, Priority, Status and Acceptance.`);
+    } else {
+      writeOut(`Requirements for ${evaluation.scope.label}:`);
+      for (const requirement of requirements) {
+        const where = evaluation.scope.repos.length > 1 ? `${requirement.repo}/` : "";
+        writeOut(
+          `  ${requirement.id.padEnd(10)} ${(requirement.priority ?? "?").padEnd(2)}  ${(requirement.status ?? "?").padEnd(11)} ${requirement.title}  (${where}${requirement.file}:${requirement.line})`,
+        );
+      }
+      const p0 = requirements.filter((requirement) => requirement.priority === "P0").length;
+      writeOut(`Total: ${requirements.length} requirement(s), ${p0} P0`);
+    }
+    for (const error of evaluation.parsed.errors) writeOut(`  ! ${error.repo ? `${error.repo}/` : ""}${formatContractError(error)}`);
+    return EXIT_CODES.ok;
+  }
+
+  // sub === "show"
+  const id = opts.positional[1]!;
+  const requirement = evaluation.parsed.requirements.find((entry) => entry.id === id);
+  if (!requirement) {
+    writeErr(`No requirement ${id} in scope (${evaluation.scope.label}).`);
+    return EXIT_CODES.error;
+  }
+  const tasks = tasksMentioning(id, evaluation, opts);
+  const root = rootOf(requirement.repo);
+  if (opts.json) {
+    writeOut(
+      JSON.stringify(
+        { schemaVersion: 1, command: "spec-show", requirement: { ...requirementJson(requirement, rootOf), body: requirement.body }, tasks },
+        null,
+        2,
+      ),
+    );
+    return EXIT_CODES.ok;
+  }
+  const fields = [
+    `Priority: ${requirement.priority ?? "?"}`,
+    `Status: ${requirement.status ?? "?"}`,
+    requirement.owner ? `Owner: ${requirement.owner}` : null,
+    requirement.source ? `Source: ${requirement.source}` : null,
+  ].filter(Boolean);
+  writeOut(`${requirement.id} ${requirement.title}  (${requirement.file}:${requirement.line})`);
+  writeOut(fields.join("  "));
+  if (requirement.body.length > 0) {
+    writeOut("");
+    writeOut(requirement.body);
+  }
+  if (requirement.evidence.length > 0) {
+    writeOut("");
+    writeOut("Evidence:");
+    for (const evidence of requirement.evidence) {
+      const state = evidenceExists(root, evidence);
+      writeOut(`  ${evidence.key}: ${evidence.path}${state === null ? "" : state ? "  (found)" : "  (missing)"}`);
+    }
+  }
+  writeOut("");
+  if (tasks.length === 0) {
+    writeOut(`Tasks mentioning ${id}: none`);
+  } else {
+    writeOut(`Tasks mentioning ${id}: ${tasks.map((task) => `#${task.id} "${task.title}" [${task.status}]`).join(", ")}`);
   }
   return EXIT_CODES.ok;
 }
@@ -1109,6 +1323,20 @@ async function main(): Promise<ExitCode> {
     return defaultFlow(opts);
   }
 
+  // the spec gate runs before the registry is opened: it must give the same
+  // verdict in an unregistered directory and on a machine without a registry
+  if (opts.command === "spec" && readsRequirements(opts)) {
+    try {
+      return await specGateFlow(opts);
+    } catch (error) {
+      if (error instanceof SpecGateError || error instanceof CliError) {
+        writeErr(error.message);
+        return EXIT_CODES.error;
+      }
+      throw error;
+    }
+  }
+
   const db = openDb();
   if (opts.command === "init") {
     const initOpts: InitOptions = {
@@ -1248,7 +1476,7 @@ async function main(): Promise<ExitCode> {
 
   if (opts.command === "brief") {
     try {
-      const report = runBrief({ project: opts.project, root: opts.root, limit: opts.limit });
+      const report = await runBrief({ project: opts.project, root: opts.root, limit: opts.limit });
       writeOut(opts.json ? JSON.stringify(report, null, 2) : formatBriefText(report));
       return EXIT_CODES.ok;
     } catch (error) {
@@ -1262,7 +1490,7 @@ async function main(): Promise<ExitCode> {
 
   if (opts.command === "skill") {
     try {
-      const result = runSkillInstall({ target: opts.target, root: opts.root, print: opts.print });
+      const result = await runSkillInstall({ target: opts.target, root: opts.root, print: opts.print });
       if (opts.print) {
         writeOut(result.doc);
       } else if (opts.json) {
