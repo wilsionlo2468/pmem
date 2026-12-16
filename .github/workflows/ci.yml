@@ -48,6 +48,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck --workspace pman-cli
       - run: npm test --workspace pman-cli
+      # pmem's own specs: the gate reads docs/specs/*.md and git state only
+      - run: node packages/pman-cli/dist/cli.js spec check --ci
 
   package-lint:
     runs-on: ubuntu-latest

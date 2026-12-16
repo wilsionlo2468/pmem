@@ -29,7 +29,48 @@ export {
   type SpecCheckResult,
 } from "./specs.js";
 export type { SpecWithRepo } from "./db.js";
-export { runBrief, BriefError, formatBriefText, type BriefReport, type BriefNoteLine, type BriefSpecLine, type BriefRepoLine } from "./brief.js";
+export { runBrief, BriefError, formatBriefText, type BriefReport, type BriefNoteLine, type BriefSpecLine, type BriefRepoLine, type BriefSpecCheck } from "./brief.js";
+export {
+  parseSpecs,
+  collectSpecFiles,
+  compareIds,
+  compareRequirements,
+  formatContractError,
+  SPEC_DIR,
+  SOURCE_KINDS,
+  PRIORITIES,
+  STATUSES,
+  REQUIREMENT_TEMPLATE,
+  type Requirement,
+  type ContractError,
+  type ParsedSpecs,
+  type SpecFileInput,
+  type Evidence,
+  type EvidenceKey,
+  type Priority,
+  type RequirementStatus,
+} from "./specfiles.js";
+export {
+  collectGateScope,
+  evaluateGate,
+  runSpecGate,
+  toGateReport,
+  compareFindings,
+  formatSpecGateText,
+  formatGateFindingLines,
+  suggestFix,
+  SpecGateError,
+  CI_CONFIG_FILES,
+  GATE_SCHEMA_VERSION,
+  type GateFinding,
+  type GateKind,
+  type GateLevel,
+  type GateReport,
+  type GateScope,
+  type GateScopeRepo,
+  type GateEvaluation,
+  type GateSummary,
+} from "./specgate.js";
 export { runSkillInstall, SkillError, SKILL_TARGETS, MARKED_TARGETS, upsertMarkedSection, type SkillTarget, type SkillInstallResult } from "./skill.js";
 export {
   runTodoAdd,
@@ -44,7 +85,7 @@ export {
 } from "./todos.js";
 export { runRuleAdd, runRuleList, runRuleRemove, runRulesExport, RuleError, formatRuleListText, formatRuleLine, type RuleListResult, type RulesExportResult } from "./rules.js";
 export { runSetup, SetupError, formatSetupText, type SetupResult, type SetupOptions, type SetupFileResult } from "./setup.js";
-export { buildLsReportWithStatus, formatLsTextWithStatus, collectProjectStatus, runAttention, formatAttentionText, STALE_DAYS, STUCK_DAYS, type LsLiveReport, type ProjectStatus, type AttentionReport, type AttentionFinding, type FindingKind } from "./ls.js";
+export { buildLsReportWithStatus, formatLsTextWithStatus, collectProjectStatus, runAttention, formatAttentionText, STALE_DAYS, STUCK_DAYS, type LsLiveReport, type ProjectStatus, type AttentionReport, type AttentionFinding, type FindingKind, type FindingLevel } from "./ls.js";
 export { TASK_STATUSES, TASK_PRIORITIES, type TaskStatus, type TaskPriority, type TaskRow, type TaskWithProject, type RuleRow, type RuleWithProject } from "./db.js";
 export { EXIT_CODES } from "./exit-codes.js";
 export type { ExitCode } from "./exit-codes.js";

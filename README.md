@@ -11,7 +11,7 @@ so humans (and AI agents) can spend their attention where it matters.
 
 | Package | Status | What it does |
 |---|---|---|
-| [pman-cli](packages/pman-cli/README.md) | **the product** — on npm as [`pman-cli`](https://www.npmjs.com/package/pman-cli) | Project manager (`pman`): registry + curated project memory (notes/FTS5 recall), hash-gated specs, tasks/rules, agent skill docs + one-shot `setup`, session-opener `brief`, cross-project running status (`ls`, `ls --attention`) — SQLite-backed, zero-dep |
+| [pman-cli](packages/pman-cli/README.md) | **the product** — on npm as [`pman-cli`](https://www.npmjs.com/package/pman-cli) | Project manager (`pman`): registry + specs in the repo with a repo-only gate (`spec check --ci`), curated project memory (notes/FTS5 recall), tasks/rules, agent skill docs + one-shot `setup`, session-opener `brief`, cross-project running status (`ls`, `ls --attention`) — SQLite-backed, zero-dep |
 | [repo-lens](packages/repo-lens/README.md) | `private`, not published — to be absorbed into pman-cli | Spec-code drift gate: fail only on new broken references between docs and code (`contracts`); future: folds into `pman spec check` as its deeper mode |
 | [todo-ratchet](packages/todo-ratchet/README.md) | `private`, not published — parked | TODO baseline gate: fail only on **new** TODOs, never on existing ones (kept as the template reference; agent-first repos mostly leave stubs and spec drift instead of TODOs) |
 
@@ -27,7 +27,8 @@ skill).
 npm i -g pman-cli     # installs the `pman` command (Node >= 22.5)
 cd path/to/your/repo
 pman setup            # register the repo + install agent docs (idempotent)
-pman brief            # session opener: repos, spec drift, open work, notes
+pman brief            # session opener: repos, spec gate, open work, notes
+pman spec check --ci  # the gate: exit 2 on any blocker, registered or not
 ```
 
 The rest of the workflow — quick capture (`pman n`), notes and recall, specs
@@ -39,11 +40,12 @@ as a drift gate, tasks and rules — is in the
 - [pman user manual](packages/pman-cli/README.md) — every command, option and
   exit code, the note kinds, and the storage layout. `pman help` prints the
   command reference built into the CLI.
-- [docs/specs/](docs/specs) — the design record: one spec per version
-  (`v0.1-registry.md` … `v0.10-trim.md`) plus `agent-skills.md`. Specs are
-  hash-gated: `pman spec check --ci` exits 2 while a registered spec differs
-  from its baseline, until a human-reviewed edit is re-baselined with
-  `pman spec update <id>`.
+- [docs/specs/](docs/specs) — the specs: design records, one per version
+  (`v0.1-registry.md` … `v0.12-cold-start.md`), plus files with requirements
+  such as `pman-cli.md`. `pman spec check --ci` reads the requirements and
+  exits 2 on any blocker; design records without requirements are prose specs.
+- [CONTEXT.md](CONTEXT.md) — the glossary: what pman calls a spec, a
+  requirement, evidence, a blocker, on track.
 - Generated agent docs — `AGENTS.md`, `CLAUDE.md`,
   [`.claude/skills/pman/SKILL.md`](.claude/skills/pman/SKILL.md) and
   [`.github/copilot-instructions.md`](.github/copilot-instructions.md) are

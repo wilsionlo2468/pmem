@@ -3,13 +3,14 @@
 > Personal, local project manager: capture fast, see every project's running status, get meaningful insight.
 
 `pman` keeps one SQLite database of every project you run and every repo it
-contains — plus curated project state: specs (hash-gated), notes, rules, and
-tasks. One project can span many repos. Local-first, no cloud, no daemon,
-zero runtime dependencies.
+contains — plus curated project state: notes, rules, and tasks. Specs live in
+the repo as files of requirements; `pman spec check` turns them into blockers
+and warnings. One project can span many repos. Local-first, no cloud, no
+daemon, zero runtime dependencies.
 
 The workflow in one line: **`pman ls` to see what's running (`ls --attention`
 for what needs attention), `pman n "<text>"` to capture in one shot, and
-`spec check --ci` to guard specs.**
+`spec check --ci` to gate what blocks.**
 
 ## Install
 
@@ -28,7 +29,7 @@ pman setup           # one command: register this repo + make it agent-ready
 pman ls              # every project's running status at a glance
 pman n "idea: cache the API responses"   # quick capture, one shot
 pman todo ls --board # kanban projection of open tasks
-pman spec check --ci # drift gate: exit 2 while any spec differs from baseline
+pman spec check --ci # the gate: exit 2 on any blocker (works before registration)
 ```
 
 Non-interactive (scripts, agents):
@@ -54,7 +55,7 @@ pman brief --json                                 # deterministic machine output
 
 | Command | Description |
 |---|---|
-| `pman brief` | THE status surface: project metadata, repos, specs with drift status, open work (tasks + rules), recent notes (decisions first), and the agent write-back contract. Deterministic; `--json` carries schemaVersion 1. |
+| `pman brief` | THE status surface: project metadata, repos, the spec gate (blockers, warnings, next fixes), registered documents, open work (tasks + rules), recent notes (decisions first), and the agent write-back contract. Deterministic; `--json` carries schemaVersion 1. |
 | `pman recall [query]` | Full-text recall over notes (FTS5, text + tags). Without a query: most recent notes. Scope: current project, `--project <name>`, or `--all`. Filters: `--kind`, `--tag`, `--since`, `--limit`. |
 
 ### Write back during a session
@@ -67,16 +68,23 @@ pman brief --json                                 # deterministic machine output
 | `pman todo ls [query]` | List tasks, priority first; `--status` filters one column or `all` (default); `--board` renders the kanban projection (side-by-side columns; bare `pman todo --board` is sugar). |
 | `pman todo mv <id> <status>` / `todo done <id>` | Move a task between columns / complete it. |
 | `pman todo rm <id>` | Delete a task (confirmation / `--yes`). |
-| `pman spec add <path> [...]` | Register spec documents (must live inside a registered repo). Title comes from `--title`, the first markdown heading, or the file name. Content is sha256-hashed as the staleness baseline. Re-adding a path re-baselines it. |
-| `pman spec update <id>` | Re-baseline one spec after an intentional (human-reviewed) edit. |
-| `pman spec rm <id>` | Remove a spec registration (confirmation / `--yes`). |
 
-### Guardrails and views
+### The spec gate
 
 | Command | Description |
 |---|---|
-| `pman spec check` | Verify every spec in scope against its registered hash. Report only by default; add `--ci` for a gate: deterministic output, exit 2 on any drift. |
-| `pman spec ls [query]` | List registered specs with staleness status (`ok` / `changed` / `missing`). |
+| `pman spec check [path...] [--project <name>]` | The gate. Reads spec files (`docs/specs/*.md`) and git state; never the registry unless `--project` widens the scope to every repo of a project. Scope without a flag: the worktree containing the current directory, registered or not. Prints blockers, then warnings. |
+| `pman spec check --ci` | The gate as CI runs it: exit 2 on any blocker, an empty set included. Without `--ci` the report exits 0. |
+| `pman spec ls [query]` | List requirements, P0 first then by ID. The query matches ID, title and source. `--json` carries `command: "spec-requirements"`. |
+| `pman spec show <ID>` | One requirement: its body, evidence paths (found or missing), and the open tasks whose title mentions the ID. |
+
+### Legacy: registered documents
+
+| Command | Description |
+|---|---|
+| `pman spec add <path> [...]` | Register a document so `pman brief` can report later changes. Title comes from `--title`, the first markdown heading, or the file name. Content is sha256-hashed as the baseline. Never register a spec file: specs are reviewed as diffs. |
+| `pman spec ls --documents [query]` | List registered documents with change status (`ok` / `changed` / `missing`). |
+| `pman spec update <id>` / `pman spec rm <id>` | Re-baseline one after an intentional (human-reviewed) edit / remove a registration (confirmation / `--yes`). |
 
 ### Agent integration
 
@@ -89,7 +97,7 @@ pman brief --json                                 # deterministic machine output
 | Command | Description |
 |---|---|
 | `pman` (no command) | Resolve the current directory: registered → status summary; unregistered → offer init (interactive) or hint (non-interactive, exit 1). Works from any subdirectory of a registered repo. |
-| `pman ls [query]` | Cross-project running status: repos, open/doing tasks, spec drift, git activity, uncommitted files; `(current)` marks this directory's repo. `--attention` prints the cross-project needs-attention list (drift/dirty/unpushed/behind/stale/stuck, deterministic 90d/14d thresholds). |
+| `pman ls [query]` | Cross-project running status: repos, open/doing tasks, spec drift, git activity, uncommitted files; `(current)` marks this directory's repo. `--attention` prints the cross-project needs-attention list in two tiers: blockers (missing repo, no origin remote, spec blockers) and warnings (drift/dirty/behind/unpushed/stale/stuck, deterministic 90d/14d thresholds). |
 | `pman status` | Show the project/repo context of the current directory, including worktree state (changed files, ahead/behind upstream, last commit). |
 | `pman update` | Re-inspect registered repos and refresh url/branch/name from git. Scope with `--project <name>`. |
 | `pman rm <repo>` / `pman rm --project <name>` | Unregister a repo or delete a whole project — its notes, tasks, specs and rules go with it. Requires confirmation, or `--yes` non-interactively. |
@@ -103,9 +111,10 @@ pman brief --json                                 # deterministic machine output
 | `--start-date <date>` | init | Project start date `YYYY-MM-DD`. |
 | `--description <text>` | init | Project description. |
 | `--status <text>` | init, todo | init: project status (template default: `active`). todo add: initial column (`todo`). todo ls: filter one column or `all` (default). |
-| `--all` | recall, spec, todo | Scope to every project (cross-project recall / repo-wide aggregation). |
-| `--title <text>` | spec add | Override the spec title (default: first markdown heading, else file name). |
-| `--ci` | spec check | Deterministic output; exits 2 when any spec changed or is missing (gate). |
+| `--all` | recall, todo, spec ls --documents | Scope to every project (cross-project recall / repo-wide aggregation). The spec gate takes `--project`, not `--all`. |
+| `--documents` | spec ls | List registered documents (legacy) instead of requirements. |
+| `--title <text>` | spec add | Override the document title (default: first markdown heading, else file name). |
+| `--ci` | spec check | Exit 2 on any blocker (the gate). An empty set is a blocker. |
 | `--target <target>` | skill install, rules export, setup | `claude` (default) / `agents` / `copilot` / `opencode` / `generic`. setup default: all three main surfaces. |
 | `--priority <priority>` / `--assignee <name>` | todo add | Task fields. |
 | `--yes`, `-y` | all | Non-interactive: template defaults, never prompt; **required for `rm` outside a terminal**. |
@@ -140,20 +149,102 @@ with zero dependencies.
 
 ## Specs
 
-Specs are the "what did we agree to build" layer. Register the documents that
-describe your project; pman hashes their content so drift is detectable:
+A spec is a Markdown file in the repo stating what the system must do and how
+far it has got. Spec files live in `docs/specs/` (one level, `.md` only;
+`spec check <path...>` reads other paths instead). Split them by topic so each
+file stays small. A spec without requirements is allowed: the gate ignores
+prose.
 
-```bash
-pman spec add docs/requirements.md docs/architecture.md
-pman spec ls                     # ok / changed / missing per spec
-pman spec check --ci             # CI gate: exit 2 if any spec drifted
-pman spec update 1               # re-baseline after an intentional edit
+A requirement is a heading that starts with an ID, followed by list-item
+fields:
+
+```markdown
+# tokens
+
+### R-001 Tokens are rotated
+- Source: compliance (SOC2 CC6.1)
+- Priority: P0
+- Status: verified
+- Owner: wilson
+- Test: test/auth.test.ts
+
+- Acceptance:
+  - A token older than 7 days is rejected
 ```
 
-This pairs naturally with agent workflows: agents edit specs, humans review the
-diff, `spec check --ci` fails until someone consciously re-baselines with
-`spec update` (or re-runs `spec add`). The registry lives in `pman.db`; the
-documents stay where they are — nothing is copied.
+- A requirement heading is an ATX heading whose text starts with an ID and
+  whose body holds at least one field. An ID-like heading without fields
+  (`## ADR-001 Use SQLite`) is prose. An ID is 1 to 10 upper-case letters or
+  digits starting with a letter, a hyphen, then 1 to 6 digits; `R-7` and
+  `R-007` are different IDs.
+- The body runs to the next heading of any level. No sub-headings inside a
+  requirement.
+- A field is a top-level list item `- Key: value`. Keys are case-insensitive,
+  values exact. A key-like item with an unknown key is prose; when a required
+  field is missing, the error lists such items as possible typos.
+- `Acceptance` carries its value as nested list items on the following lines.
+- Fenced code blocks are skipped. BOM and CRLF are tolerated.
+
+| Key | Required | Value |
+|---|---|---|
+| `Source` | yes | `user`, `incident`, `compliance` or `nfr`, optionally followed by free text |
+| `Priority` | yes | `P0` (release blocker), `P1` (should ship), `P2` (backlog) |
+| `Status` | yes | `accepted` (agreed, nothing shipped), `implemented` (code exists, acceptance unchecked), `verified`, `dropped` (ignored by the gate) |
+| `Acceptance` | yes | one or more nested list items |
+| `Owner` | no | a name or handle |
+| `Test`, `CI`, `Report` | P0 when `verified` | repo-relative path that must exist; repeatable. `CI` may append `#job-id` |
+| `Manual` | no | free text. Never counts for P0 |
+
+`pman spec check` turns the files into findings:
+
+| Finding | Level |
+|---|---|
+| Spec file cannot be parsed: bad value, missing required field, empty `Acceptance`, repeated key, duplicate ID, evidence path outside the repo | BLOCK |
+| No requirement in scope | BLOCK |
+| P0 that is `accepted` or `implemented` | BLOCK |
+| P0 `verified` without an existing `Test`/`CI`/`Report` | BLOCK |
+| Repo has no `origin` remote; repo directory not found (`--project`) | BLOCK |
+| No CI config at the repo root (`.github/workflows/*.yml`, `.gitlab-ci.yml`, `.circleci/config.yml`, `azure-pipelines.yml`, `Jenkinsfile`) | WARN |
+| Dirty worktree, unpushed commits, behind upstream | WARN |
+| P1 without an `Owner` | WARN |
+
+```bash
+pman spec check            # report: blockers first, then warnings
+pman spec check --ci       # the gate: exit 2 on any blocker
+pman spec ls               # requirements, P0 first
+pman spec show R-001       # body, evidence, tasks that mention it
+```
+
+```text
+wasm-lab  spec check  (1 repo: wasm-lab; 4 requirements, 3 P0)
+  BLOCK  p0-open    R-008 Module signing      P0 implemented
+  BLOCK  p0-open    R-010 Release pipeline    P0 accepted, no owner
+  WARN   unowned    R-006 Performance budget  P1 accepted, no owner
+OFF TRACK: 2 blocker(s), 1 warning(s)
+```
+
+The gate reads the repo only, so the same scope gives the same verdict on a
+laptop and in CI:
+
+```yaml
+- uses: actions/setup-node@v7
+  with:
+    node-version: 22
+- run: npx --yes pman-cli@1.0.0 spec check --ci
+```
+
+Pin the version. The gate never runs evidence: whether a test really proves
+the acceptance criteria is a review question. Downgrading P0 to P1, deleting a
+requirement or flipping it to `verified` passes the gate; the PR diff is where
+a reviewer catches it.
+
+### Registered documents (legacy)
+
+`pman spec add` records a document's hash so `pman brief` and `pman ls
+--attention` can report later changes as a warning. Drift never affects the
+gate. `pman spec ls --documents` lists them; `pman spec update <id>`
+re-baselines one after a human-reviewed edit. The registry lives in `pman.db`;
+the documents stay where they are — nothing is copied.
 
 > SBOM generation was removed in v0.7, stack detection in v0.10: dedicated
 > tools (`cyclonedx-npm`, `syft`, or just reading the manifests) do it
@@ -195,7 +286,7 @@ Exit codes are API. They will not change in a major version.
 |---|---|
 | `0` | Success. |
 | `1` | Context miss — current directory is not registered. |
-| `2` | Error — bad usage, not a git repository, invalid input, or spec drift under `spec check --ci`. |
+| `2` | Error — bad usage, not a git repository, invalid input, or a blocker under `spec check --ci`. |
 | `3` | Internal — unexpected failure (please report a bug). |
 
 stdout carries results only; prompts and hints go to stderr. Prompts appear only

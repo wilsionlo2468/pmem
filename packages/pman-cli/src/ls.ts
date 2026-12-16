@@ -2,8 +2,9 @@ import { existsSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import { listProjects, listReposByProject, listTasksByProject, listSpecsByProject, type ProjectRow, type RepoRow } from "./db.js";
 import { resolveContext, NOT_REGISTERED_HINT } from "./context.js";
-import { inspectGitState, gitToplevel } from "./git.js";
+import { inspectGitState, gitToplevel, gitOriginUrl } from "./git.js";
 import { computeSpecStatuses } from "./specs.js";
+import { evaluateGate } from "./specgate.js";
 
 export const OUTPUT_SCHEMA_VERSION = 1 as const;
 
@@ -103,7 +104,7 @@ function statusLineText(status: ProjectStatus): string {
   const parts = [
     `${status.reposTotal} repo${status.reposTotal === 1 ? "" : "s"}${status.reposMissing > 0 ? ` (${status.reposMissing} missing)` : ""}`,
     `tasks: ${status.openTasks} open${status.doingTasks > 0 ? `, ${status.doingTasks} doing` : ""}`,
-    status.specsTotal > 0 ? `specs: ${status.specsTotal}, drift ${status.specDrift}` : null,
+    status.specsTotal > 0 ? `documents: ${status.specsTotal}, drift ${status.specDrift}` : null,
     `activity: ${status.lastActivity ?? "unknown"}`,
     status.dirtyFiles !== null && status.dirtyFiles > 0 ? `${status.dirtyFiles} uncommitted` : null,
   ].filter(Boolean);
@@ -212,19 +213,37 @@ export const STALE_DAYS = 90;
 /** A task sitting in `doing` for more than this many days is stuck. */
 export const STUCK_DAYS = 14;
 
-export type FindingKind = "missing" | "drift" | "dirty" | "behind" | "unpushed" | "stale" | "stuck";
+export type FindingKind = "missing" | "no-remote" | "blockers" | "drift" | "dirty" | "behind" | "unpushed" | "stale" | "stuck";
 
+export type FindingLevel = "block" | "warn";
+
+/** Blockers first, then warnings; inside a tier by this order. */
 const KIND_ORDER: Record<FindingKind, number> = {
   missing: 0,
-  drift: 1,
-  dirty: 2,
-  behind: 3,
-  unpushed: 4,
-  stale: 5,
-  stuck: 6,
+  "no-remote": 1,
+  blockers: 2,
+  drift: 3,
+  dirty: 4,
+  behind: 5,
+  unpushed: 6,
+  stale: 7,
+  stuck: 8,
+};
+
+const LEVEL_OF: Record<FindingKind, FindingLevel> = {
+  missing: "block",
+  "no-remote": "block",
+  blockers: "block",
+  drift: "warn",
+  dirty: "warn",
+  behind: "warn",
+  unpushed: "warn",
+  stale: "warn",
+  stuck: "warn",
 };
 
 export interface AttentionFinding {
+  level: FindingLevel;
   kind: FindingKind;
   project: string;
   /** Repo name, or task id for stuck findings, or spec path for drift. */
@@ -236,7 +255,7 @@ export interface AttentionReport {
   schemaVersion: typeof OUTPUT_SCHEMA_VERSION;
   command: "ls-attention";
   findings: AttentionFinding[];
-  summary: { projects: number; findings: number };
+  summary: { projects: number; findings: number; blockers: number; warnings: number };
 }
 
 function daysSince(date: string): number {
@@ -250,18 +269,17 @@ function daysSince(date: string): number {
 export async function runAttention(db: DatabaseSync): Promise<AttentionReport> {
   const findings: AttentionFinding[] = [];
   const seenToplevels = new Set<string>();
+  const add = (kind: FindingKind, project: string, target: string, detail: string) => {
+    findings.push({ level: LEVEL_OF[kind], kind, project, target, detail });
+  };
   const { projects, reposByProject } = listAll(db);
   for (const project of projects) {
     const repos = reposByProject.get(project.id) ?? [];
 
+    // registered documents: drift stays a warning (legacy change detection)
     for (const entry of computeSpecStatuses(listSpecsByProject(db, project.id))) {
       if (entry.status === "changed" || entry.status === "missing") {
-        findings.push({
-          kind: "drift",
-          project: project.name,
-          target: entry.spec.path,
-          detail: `spec ${entry.status}: ${entry.spec.path} (${entry.spec.repo_name})`,
-        });
+        add("drift", project.name, entry.spec.path, `spec ${entry.status}: ${entry.spec.path} (${entry.spec.repo_name})`);
       }
     }
 
@@ -269,22 +287,33 @@ export async function runAttention(db: DatabaseSync): Promise<AttentionReport> {
       if (task.status !== "doing") continue;
       const age = daysSince(task.updated_at.slice(0, 10));
       if (age >= STUCK_DAYS) {
-        findings.push({
-          kind: "stuck",
-          project: project.name,
-          target: `#${task.id}`,
-          detail: `task #${task.id} "${task.title}" doing for ${age} days`,
-        });
+        add("stuck", project.name, `#${task.id}`, `task #${task.id} "${task.title}" doing for ${age} days`);
       }
     }
+
+    // the spec gate: one finding per project for the requirements that block it
+    const gate = await evaluateGate(
+      {
+        label: project.name,
+        project: project.name,
+        repos: repos.map((repo) => ({ name: repo.name, path: repo.path })),
+      },
+      undefined,
+      false,
+    );
+    const specBlockers = gate.findings.filter((finding) => finding.level === "block" && finding.kind !== "repo-missing");
+    if (specBlockers.length > 0) {
+      const labels: string[] = [];
+      for (const finding of specBlockers) {
+        const label = finding.requirement ?? (finding.kind === "empty" ? "no requirements" : `${finding.kind} error`);
+        if (!labels.includes(label)) labels.push(label);
+      }
+      add("blockers", project.name, project.name, `${specBlockers.length} blocker(s): ${labels.slice(0, 3).join(", ")}`);
+    }
+
     for (const repo of repos) {
       if (!existsSync(repo.path)) {
-        findings.push({
-          kind: "missing",
-          project: project.name,
-          target: repo.name,
-          detail: `repo directory not found: ${repo.path}`,
-        });
+        add("missing", project.name, repo.name, `repo directory not found: ${repo.path}`);
         continue;
       }
       const toplevel = await gitToplevel(repo.path);
@@ -294,54 +323,39 @@ export async function runAttention(db: DatabaseSync): Promise<AttentionReport> {
       }
       const state = await inspectGitState(repo.path);
       if (toplevel !== null) seenToplevels.add(toplevel);
+      if ((await gitOriginUrl(repo.path)) === null) {
+        add("no-remote", project.name, repo.name, `${repo.name}: no origin remote`);
+      }
       if (state.dirtyFiles !== null && state.dirtyFiles > 0) {
-        findings.push({
-          kind: "dirty",
-          project: project.name,
-          target: repo.name,
-          detail: `${repo.name}: ${state.dirtyFiles} uncommitted file(s)`,
-        });
+        add("dirty", project.name, repo.name, `${repo.name}: ${state.dirtyFiles} uncommitted file(s)`);
       }
       if (state.behind !== null && state.behind > 0) {
-        findings.push({
-          kind: "behind",
-          project: project.name,
-          target: repo.name,
-          detail: `${repo.name}: ${state.behind} commit(s) behind upstream`,
-        });
+        add("behind", project.name, repo.name, `${repo.name}: ${state.behind} commit(s) behind upstream`);
       }
       if (state.ahead !== null && state.ahead > 0) {
-        findings.push({
-          kind: "unpushed",
-          project: project.name,
-          target: repo.name,
-          detail: `${repo.name}: ${state.ahead} unpushed commit(s)`,
-        });
+        add("unpushed", project.name, repo.name, `${repo.name}: ${state.ahead} unpushed commit(s)`);
       }
       if (state.lastCommitDate !== null) {
         const age = daysSince(state.lastCommitDate);
         if (age >= STALE_DAYS) {
-          findings.push({
-            kind: "stale",
-            project: project.name,
-            target: repo.name,
-            detail: `${repo.name}: no commit since ${state.lastCommitDate} (${age} days)`,
-          });
+          add("stale", project.name, repo.name, `${repo.name}: no commit since ${state.lastCommitDate} (${age} days)`);
         }
       }
     }
   }
   findings.sort(
     (a, b) =>
+      (a.level === b.level ? 0 : a.level === "block" ? -1 : 1) ||
       KIND_ORDER[a.kind] - KIND_ORDER[b.kind] ||
       a.project.localeCompare(b.project) ||
       a.target.localeCompare(b.target),
   );
+  const blockers = findings.filter((finding) => finding.level === "block").length;
   return {
     schemaVersion: OUTPUT_SCHEMA_VERSION,
     command: "ls-attention",
     findings,
-    summary: { projects: projects.length, findings: findings.length },
+    summary: { projects: projects.length, findings: findings.length, blockers, warnings: findings.length - blockers },
   };
 }
 
@@ -354,8 +368,13 @@ export function formatAttentionText(report: AttentionReport): string {
     return lines.join("\n");
   }
   lines.push(`Needs attention (${report.summary.findings} finding(s) across ${report.summary.projects} project(s)):`);
-  for (const finding of report.findings) {
-    lines.push(`  [${finding.kind}] ${finding.project} - ${finding.detail}`);
+  for (const level of ["block", "warn"] as const) {
+    const tier = report.findings.filter((finding) => finding.level === level);
+    if (tier.length === 0) continue;
+    lines.push(`${level === "block" ? "Blockers" : "Warnings"} (${tier.length}):`);
+    for (const finding of tier) {
+      lines.push(`  [${finding.kind}] ${finding.project} - ${finding.detail}`);
+    }
   }
   lines.push(note);
   return lines.join("\n");

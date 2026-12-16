@@ -78,6 +78,16 @@ export async function gitToplevel(dir: string): Promise<string | null> {
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
+/** Absolute root of the worktree containing `dir`, in git's own casing; null outside a worktree. */
+export async function gitWorktreeRoot(dir: string): Promise<string | null> {
+  return git(dir, ["rev-parse", "--show-toplevel"]);
+}
+
+/** Origin URL of the worktree containing `dir`; null when no origin is configured. */
+export async function gitOriginUrl(dir: string): Promise<string | null> {
+  return git(dir, ["remote", "get-url", "origin"]);
+}
+
 /** Live worktree state for a registered repo. Nulls mean "unknown". */
 export async function inspectGitState(dir: string): Promise<GitState> {
   const status = await git(dir, ["status", "--porcelain"]);
