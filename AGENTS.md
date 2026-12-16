@@ -50,7 +50,7 @@ installed, fall back to the snapshot at the end of this file.
 status: active | started 2026-12-04
 
 ## Repos (1)
-- pmem https://github.com/wilsionlo2468/pmem.git [main] - c:\users\wilsonlo\downloads\dev\test\pmem
+- pmem https://github.com/wilsionlo2468/pmem.git [main]
 
 ## Spec check (0 blockers, 0 warnings; 5 requirements, 4 P0)
 
