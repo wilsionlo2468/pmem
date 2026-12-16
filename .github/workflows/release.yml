@@ -21,7 +21,9 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          # npm >= 11.5.1 (Node 24) is required for trusted publishing:
+          # npm 10 (Node 22) signs provenance but cannot authenticate via OIDC
+          node-version: 24
           cache: npm
           registry-url: https://registry.npmjs.org
       - run: npm ci
